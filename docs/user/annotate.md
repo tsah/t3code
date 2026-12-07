@@ -2,7 +2,7 @@
 
 Annotation mode lets you quote passages from assistant replies and comment on them without touching the mouse. Each annotation becomes an assistant quote with your note as its comment, exactly as if you had selected the text and cited it.
 
-Open it with `mod+alt+r` (**Thread: Annotate Replies** in **Settings → Keybindings**), or run **Annotate replies** from the command palette. It opens on the last reply in the thread.
+Open it with `mod+y` (**Thread: Annotate Replies** in **Settings → Keybindings**), or run **Annotate replies** from the command palette. It opens on the last reply in the thread.
 
 | Keys                     | Action                                                      |
 | ------------------------ | ----------------------------------------------------------- |

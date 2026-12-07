@@ -42,7 +42,7 @@ Remap under **Copy Link or Thread** and **Copy Number** in **Settings → Keybin
 
 ## Annotate replies
 
-`mod+alt+r` (`thread.annotate`) opens keyboard annotation mode on the last assistant reply. See [Annotate replies](./annotate.md).
+`mod+y` (`thread.annotate`) opens keyboard annotation mode on the last assistant reply. See [Annotate replies](./annotate.md).
 
 ## Hardware keyboards on iPad and Android
 
