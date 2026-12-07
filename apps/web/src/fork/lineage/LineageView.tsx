@@ -197,7 +197,8 @@ export function LineageTreePanel(props: {
   // Threads opened or closed by hand; the rest follow lineageCollapsedKeys.
   const [toggled, setToggled] = useState(NO_TOGGLED);
   const [filter, setFilter] = useState("");
-  const [filterOpen, setFilterOpen] = useState(false);
+  // The view opens typing into the filter, as if `/` had been pressed; Tab moves to the tree keys.
+  const [filterOpen, setFilterOpen] = useState(true);
   // Focus follows the thread, not the position, so a live reorder never moves the cursor.
   const [focusedKey, setFocusedKey] = useState(props.initialFocusKey);
   // The thread `m` picked up, waiting for its new parent.
@@ -392,10 +393,17 @@ export function LineageTreePanel(props: {
   };
 
   const onFilterKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Escape") {
+    // With nothing typed, Esc falls through to the dialog and closes the view.
+    if (event.key === "Escape" && filter !== "") {
       event.preventDefault();
       event.stopPropagation();
       setFilter("");
+      setFilterOpen(false);
+      treeRef.current?.focus();
+      return;
+    }
+    if (event.key === "Tab" && !event.shiftKey) {
+      event.preventDefault();
       setFilterOpen(false);
       treeRef.current?.focus();
       return;
@@ -406,7 +414,11 @@ export function LineageTreePanel(props: {
   };
 
   return (
-    <DialogPopup className="h-[90dvh] max-w-6xl" bottomStickOnMobile={false} initialFocus={treeRef}>
+    <DialogPopup
+      className="h-[90dvh] max-w-6xl"
+      bottomStickOnMobile={false}
+      initialFocus={filterRef}
+    >
       <DialogHeader>
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
           <DialogTitle>
@@ -497,6 +509,7 @@ function LineageKeyHints(props: {
     ["h / l", gt({ context: "keyboard hint: collapse or expand a tree row" })`Collapse / expand`],
     ["Enter", gt({ context: "keyboard hint: open the selected thread" })`Open`],
     ["/", gt({ context: "keyboard hint" })`Filter`],
+    ["Tab", gt({ context: "keyboard hint: leave the filter for the tree keys" })`Tree keys`],
     props.moving
       ? [
           "p / -",

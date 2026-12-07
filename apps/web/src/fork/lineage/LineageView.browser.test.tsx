@@ -69,6 +69,11 @@ it("walks the tree across hosts, opens on Enter, and moves a thread with m then 
 
   const item = (name: string) => screen.getByRole("treeitem", { name: new RegExp(name) });
   await expect.element(item("Subagent thread")).toHaveAttribute("aria-selected", "true");
+  // The view opens typing into the filter; Tab moves to the tree keys.
+  await expect
+    .element(screen.getByRole("textbox", { name: "Filter threads by title or host" }))
+    .toHaveFocus();
+  await userEvent.keyboard("{Tab}");
   await expect.element(screen.getByRole("tree")).toHaveFocus();
   // Threads come from two hosts, so each row names its own; delegation crosses hosts.
   await expect.element(item("Remote thread").getByText("puffin")).toBeInTheDocument();
