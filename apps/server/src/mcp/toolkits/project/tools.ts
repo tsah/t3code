@@ -180,6 +180,8 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     modelSelection: ModelSelection,
     runId: Schema.NullOr(RunId),
     status: Schema.NullOr(OrchestrationV2RunStatus),
+    /** Fork-only: the calling thread, recorded as this thread's launch parent. Stopping it does not stop this thread. */
+    launchParentThreadId: Schema.optional(Schema.NullOr(ThreadId)),
   }),
   dependencies: [
     ...shared.dependencies,

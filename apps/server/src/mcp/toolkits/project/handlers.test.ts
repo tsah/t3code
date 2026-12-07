@@ -41,6 +41,8 @@ import * as VcsProcess from "../../../vcs/VcsProcess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as ProjectHandlers from "./handlers.ts";
+import * as ForkThreadLinks from "../../../fork/ForkThreadLinks.ts";
+import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
 import { ProjectToolkit } from "./tools.ts";
 
 const clientLaunchHarness = (input: {
@@ -1074,5 +1076,64 @@ it.effect("an agent cannot delete the built-in scratch project, even with force"
       code: "invalid_request",
       message: expect.stringMatching(/scratch|no project/i),
     });
+  }),
+);
+
+// Fork-only (tsah/fork): launched threads remember their launcher outside lineage.
+it.effect("a thread's launch records it as the new thread's parent, outside lineage", () =>
+  Effect.gen(function* () {
+    const launchFrom = Effect.fn("test.launchFrom")(function* (
+      callerThread: OrchestrationV2ThreadShell | undefined,
+    ) {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const { projectId, modelSelection, dependencies } = clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        ...(callerThread === undefined ? {} : { callerThread }),
+      });
+      const withLinks = Layer.merge(
+        dependencies,
+        ForkThreadLinks.layer.pipe(Layer.provide(Layer.fresh(SqlitePersistence.layerMemory))),
+      );
+      const toolkit = yield* ProjectToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(withLinks)),
+        ),
+      );
+      return yield* Effect.gen(function* () {
+        const result = yield* toolkit
+          .handle("t3_thread_launch", { projectId, title: "Worker", modelSelection })
+          .pipe(Stream.unwrap, Stream.runCollect);
+        const threadId = launched[0]!.threadId!;
+        const links = yield* ForkThreadLinks.ForkThreadLinks;
+        return {
+          result: result.at(-1)?.result,
+          launch: launched[0]!,
+          parent: (yield* links.parentsOf([threadId])).get(threadId),
+        };
+      }).pipe(Effect.provide(withLinks));
+    });
+
+    const lead = ThreadId.make("thread:lead");
+    const fromThread = yield* launchFrom({
+      id: lead,
+      projectId: ProjectId.make("project:client-target"),
+      modelSelection: { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+      activeRunId: "run:lead",
+      archivedAt: null,
+      deletedAt: null,
+    } as unknown as OrchestrationV2ThreadShell);
+    expect(fromThread.result).toMatchObject({ launchParentThreadId: lead });
+    expect(fromThread.parent).toEqual({ threadId: lead, kind: "launched" });
+    // The stop cascade follows lineage `subagent` children only; a launch carries no lineage.
+    expect(fromThread.launch).not.toHaveProperty("lineage");
+    expect(fromThread.launch).not.toHaveProperty("parentThreadId");
+
+    const fromClient = yield* launchFrom(undefined);
+    expect(fromClient.result).toMatchObject({ launchParentThreadId: null });
+    expect(fromClient.parent).toBeUndefined();
   }),
 );

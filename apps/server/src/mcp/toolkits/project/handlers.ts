@@ -12,6 +12,7 @@ import {
   type ServerProvider,
   T3_PROJECT_FILE_NAME,
 } from "@t3tools/contracts";
+import * as ForkThreadLinks from "../../../fork/ForkThreadLinks.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -544,6 +545,15 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         );
         const thread = result.projection.thread;
         const run = result.projection.runs.find((run) => run.userMessageId === messageId);
+        // Fork-only: remember the launching thread. Not lineage, so stopping it never stops this one.
+        const launchParentThreadId =
+          caller === undefined || caller.id === thread.id ? null : caller.id;
+        if (launchParentThreadId !== null)
+          yield* ForkThreadLinks.recordIfAvailable({
+            childThreadId: thread.id,
+            parentThreadId: launchParentThreadId,
+            kind: "launched",
+          });
         return {
           threadId: thread.id,
           link: McpInvocationContext.threadLinkFor(scope, thread.id, thread.title),
@@ -551,6 +561,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           modelSelection: thread.modelSelection,
           runId: run?.id ?? null,
           status: run?.status ?? null,
+          launchParentThreadId,
         };
       }),
     // The launched thread carries the caller's link, if it has one.
