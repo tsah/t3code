@@ -34,6 +34,8 @@ function thread(
     readonly updatedAt?: string;
     readonly title?: string;
     readonly status?: LineageStatus;
+    readonly pinnedAt?: string;
+    readonly pinOrderKey?: string;
   } = {},
 ): TestThread {
   return {
@@ -57,6 +59,8 @@ function thread(
     archivedAt: options.archived ? "2026-01-02T00:00:00.000Z" : null,
     createdAt: options.createdAt ?? "2026-01-01T00:00:00.000Z",
     updatedAt: options.updatedAt ?? "2026-01-01T00:00:00.000Z",
+    pinnedAt: options.pinnedAt ?? null,
+    pinOrderKey: options.pinOrderKey ?? null,
   };
 }
 
@@ -231,6 +235,28 @@ describe("buildLineageForest", () => {
     // Recent: newest activity first, its subtree included; children in creation order.
     expect(shape(threads).slice(0, 4)).toEqual(["settled", "snoozed", "busy", "waits"]);
     expect(shape(threads)).toContain("  old-sibling:fork");
+  });
+});
+
+describe("pinned threads", () => {
+  it("puts trees holding a pin first, in pin order, at every level, in either sort", () => {
+    const pinned = "2026-01-01T00:00:00.000Z";
+    const threads = [
+      thread("busy", { status: "running", updatedAt: "2026-01-09T00:00:00.000Z" }),
+      thread("lead"),
+      thread("worker", { parent: "lead" }),
+      thread("helper", { parent: "lead", pinnedAt: pinned, pinOrderKey: "b" }),
+      thread("solo", { pinnedAt: pinned, pinOrderKey: "a" }),
+    ];
+    for (const sort of ["smart", "recent"] as const) {
+      expect(shape(threads, { sort })).toEqual([
+        "solo",
+        "lead",
+        "  helper:fork",
+        "  worker:fork",
+        "busy",
+      ]);
+    }
   });
 });
 

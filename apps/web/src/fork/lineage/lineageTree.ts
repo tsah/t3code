@@ -26,7 +26,15 @@ export type LineageLinkKind =
 export type LineageThread = Pick<
   EnvironmentThreadShell,
   "id" | "environmentId" | "lineage" | "delegatedFrom" | "archivedAt" | "createdAt" | "updatedAt"
->;
+> &
+  Partial<Pick<EnvironmentThreadShell, "pinnedAt" | "pinOrderKey">>;
+
+/** Where a pinned thread sits among pins, as the sidebar orders them; null when not pinned. */
+function pinRank(thread: LineageThread): string | null {
+  if (thread.pinnedAt == null) return null;
+  // Keyed pins first in key order, then the rest by when they were pinned.
+  return thread.pinOrderKey != null ? `0${thread.pinOrderKey}` : `1${thread.pinnedAt}`;
+}
 
 /** A thread's key across environments: thread ids are only unique within one. */
 export const lineageKey = (environmentId: EnvironmentId, threadId: ThreadId): string =>
@@ -141,6 +149,8 @@ export interface LineageNode<T extends LineageThread> {
   readonly subtreeStatus: LineageStatus;
   /** The newest update in this subtree. */
   readonly latestAt: string;
+  /** The first pin in this subtree, its own included, as `pinRank` orders them; null for none. */
+  readonly subtreePin: string | null;
   readonly children: ReadonlyArray<LineageNode<T>>;
 }
 
@@ -186,7 +196,24 @@ function directParent(
 
 const newerFirst = (left: string, right: string) => right.localeCompare(left);
 
+/** Subtrees holding a pin come first, in pin order; the rest keep `sort`'s order. */
 function compareNodes<T extends LineageThread>(
+  sort: LineageSort,
+  roots: boolean,
+): (left: LineageNode<T>, right: LineageNode<T>) => number {
+  const bySort = compareUnpinned<T>(sort, roots);
+  return (left, right) => {
+    if (left.subtreePin !== null || right.subtreePin !== null) {
+      if (left.subtreePin === null) return 1;
+      if (right.subtreePin === null) return -1;
+      const byPin = left.subtreePin.localeCompare(right.subtreePin);
+      if (byPin !== 0) return byPin;
+    }
+    return bySort(left, right);
+  };
+}
+
+function compareUnpinned<T extends LineageThread>(
   sort: LineageSort,
   roots: boolean,
 ): (left: LineageNode<T>, right: LineageNode<T>) => number {
@@ -278,7 +305,11 @@ export function buildLineageForest<T extends LineageThread>(input: {
     const status = input.statusOf(thread);
     let subtreeStatus = status;
     let latestAt = thread.updatedAt;
+    let subtreePin = pinRank(thread);
     for (const child of children) {
+      if (child.subtreePin !== null && (subtreePin === null || child.subtreePin < subtreePin)) {
+        subtreePin = child.subtreePin;
+      }
       if (STATUS_RANK[child.subtreeStatus] < STATUS_RANK[subtreeStatus]) {
         subtreeStatus = child.subtreeStatus;
       }
@@ -292,6 +323,7 @@ export function buildLineageForest<T extends LineageThread>(input: {
       status,
       subtreeStatus,
       latestAt,
+      subtreePin,
       children,
     };
     byKey.set(key, node);

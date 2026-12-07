@@ -7,6 +7,7 @@ import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import {
   AlarmClockIcon,
   ArchiveIcon,
+  PinIcon,
   CheckCheckIcon,
   ChevronRightIcon,
   CircleAlertIcon,
@@ -653,6 +654,13 @@ function LineageTreeRow(props: {
       >
         {thread.title}
       </span>
+      {thread.pinnedAt == null ? null : (
+        <PinIcon
+          role="img"
+          aria-label={gt({ context: "a pinned thread" })`Pinned`}
+          className="size-3.5 shrink-0 text-muted-foreground"
+        />
+      )}
       {belowLook === null ? null : (
         <belowLook.Icon
           role="img"
