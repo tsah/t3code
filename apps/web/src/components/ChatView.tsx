@@ -45,6 +45,7 @@ import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
 import { closeThreadFind, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
 import { AnnotateModeHost } from "~/fork/annotate/AnnotateMode";
 import { openAnnotateMode, useAnnotateModeOpen } from "~/fork/annotate/annotateStore";
+import { deferStopToUnclaimedEscape } from "~/fork/escStop/escapeStop";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
 import { useUsageLimitRecoveryBannerItem } from "./chat/UsageLimitRecoveryBanner";
 import {
@@ -3180,6 +3181,7 @@ export default function ChatView(props: ChatViewProps) {
         queuedRunsControlRef.current?.editLatest(event.repeat) === true,
       "thread.stop": ({ event }) => {
         if (!canInterruptRunningThread) return false;
+        if (deferStopToUnclaimedEscape(event, () => void onInterruptStable())) return false; // Fork-only
         if (!event.repeat) void onInterruptStable();
       },
     },
