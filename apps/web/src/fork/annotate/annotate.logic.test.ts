@@ -10,6 +10,7 @@ import {
   applyMotion,
   clampCursor,
   createAnnotation,
+  motionText,
   repliesInView,
   selectionRange,
   type Annotation,
@@ -49,6 +50,9 @@ describe("applyMotion", () => {
     ["w stops at punctuation", 6, "wordForward", 11],
     ["w crosses lines", 20, "wordForward", 22],
     ["w treats underscores as word characters", 13, "wordForward", 20],
+    ["e goes to the word end", 6, "wordEnd", 10],
+    ["e from a word end goes to the next word end", 10, "wordEnd", 11],
+    ["e crosses lines", 20, "wordEnd", 27],
     ["b goes to the word start", 9, "wordBackward", 6],
     ["b crosses lines", 22, "wordBackward", 20],
     ["$ goes to the last character", 24, "lineEnd", 37],
@@ -94,6 +98,29 @@ describe("selectionRange", () => {
 
   it("takes whole lines without the trailing break", () => {
     expect(selectionRange(TEXT, 3, 25, "line")).toEqual({ start: 0, end: 38 });
+  });
+});
+
+describe("table rows", () => {
+  // Rendered table text: one cell per line, header row then a body row.
+  const TABLE = "Intro\nName\nSize\nfoo\n12\nOutro";
+  const rows = motionText(TABLE, [10, 19]);
+
+  it("keeps offsets and turns only the breaks inside a row into tabs", () => {
+    expect(rows).toBe("Intro\nName\tSize\nfoo\t12\nOutro");
+  });
+
+  it("0 and $ go to the ends of the row", () => {
+    expect(applyMotion(rows, 13, "lineStart")).toBe(6);
+    expect(applyMotion(rows, 6, "lineEnd")).toBe(14);
+  });
+
+  it("j moves a row down", () => {
+    expect(applyMotion(rows, 6, "down")).toBe(16);
+  });
+
+  it("V takes the whole row", () => {
+    expect(selectionRange(rows, 17, 17, "line")).toEqual({ start: 16, end: 22 });
   });
 });
 

@@ -79,4 +79,29 @@ describe("AnnotateMode", () => {
     ]);
     await expect.element(dialog).not.toBeInTheDocument();
   });
+
+  it("selects a whole table row with V and edits a note with c", async () => {
+    const composer = { insertTextAtEnd: vi.fn(() => true), submit: vi.fn(), focusAtEnd: vi.fn() };
+    const composerRef = { current: composer } as unknown as ComposerHandleRef;
+    openAnnotateMode(scopedThreadKey(threadRef));
+    await using _screen = await render(
+      <AnnotateModeHost threadRef={threadRef} composerRef={composerRef} />,
+    );
+    await expect.poll(cursorText).toBe("D");
+    await userEvent.keyboard("Gk");
+    await expect.poll(cursorText).toBe("1");
+    await userEvent.keyboard("$");
+    await expect.poll(cursorText).toBe("2");
+    await userEvent.keyboard("V");
+    await expect.poll(selectionText).toMatch(/^1\s*2$/);
+    await userEvent.keyboard("a");
+    await userEvent.keyboard("row{Enter}");
+    await expect.element(page.getByText("row", { exact: true })).toBeInTheDocument();
+
+    await userEvent.keyboard("0c");
+    const note = page.getByRole("textbox", { name: "Note" });
+    await expect.element(note).toHaveValue("row");
+    await userEvent.keyboard("!{Enter}");
+    await expect.element(page.getByText("row!", { exact: true })).toBeInTheDocument();
+  });
 });

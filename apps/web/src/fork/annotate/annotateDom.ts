@@ -1,10 +1,30 @@
 import { readAssistantText } from "~/lib/assistantTextSelection";
 
-import type { ReplyOnScreen } from "./annotate.logic";
+import { motionText, type ReplyOnScreen } from "./annotate.logic";
 
 export type AnnotateTextStream = ReturnType<typeof readAssistantText>;
 
-export const readAnnotateText = readAssistantText;
+/**
+ * The reply's text as annotation mode reads it: `text` is the real text (quotes come from it),
+ * `motion` the same text with each table row on one line, for cursor moves and line selection.
+ */
+export function readAnnotateText(root: HTMLElement): AnnotateTextStream & { motion: string } {
+  const stream = readAssistantText(root);
+  const rowBreaks: number[] = [];
+  let previousRow: Element | null = null;
+  let previousEnd = -1;
+  for (const chunk of stream.chunks) {
+    const element = chunk.node instanceof Element ? chunk.node : chunk.node.parentElement;
+    const row = element?.closest("tr") ?? null;
+    // A break the reader put between two cells of the same row.
+    if (row !== null && row === previousRow && chunk.start === previousEnd + 1) {
+      rowBreaks.push(previousEnd);
+    }
+    previousRow = row;
+    previousEnd = chunk.end;
+  }
+  return { ...stream, motion: motionText(stream.text, rowBreaks) };
+}
 
 /** The assistant replies the timeline has rendered, with where each sits on screen. */
 export function assistantRowsOnScreen(doc: Document): ReadonlyArray<ReplyOnScreen> {

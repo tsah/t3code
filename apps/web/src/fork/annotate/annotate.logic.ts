@@ -30,6 +30,7 @@ export type Motion =
   | "down"
   | "wordForward"
   | "wordBackward"
+  | "wordEnd"
   | "lineStart"
   | "firstNonBlank"
   | "lineEnd"
@@ -133,6 +134,14 @@ export function applyMotion(text: string, pos: number, motion: Motion): number {
       while (index < text.length && charClass(text[index]) === 0) index += 1;
       return index >= text.length ? cursor : clampCursor(text, index);
     }
+    case "wordEnd": {
+      let index = cursor + 1;
+      while (index < text.length && charClass(text[index]) === 0) index += 1;
+      if (index >= text.length) return cursor;
+      const cls = charClass(text[index]);
+      while (index + 1 < text.length && charClass(text[index + 1]) === cls) index += 1;
+      return clampCursor(text, index);
+    }
     case "wordBackward": {
       let index = cursor - 1;
       while (index > 0 && charClass(text[index]) === 0) index -= 1;
@@ -152,6 +161,17 @@ export function applyMotion(text: string, pos: number, motion: Motion): number {
       return last === null ? cursor : visibleSpan(text, last)!.first;
     }
   }
+}
+
+/**
+ * The text motions run over: the reply text with the breaks between cells of one table row
+ * turned into tabs, so a row reads as one line. Same length, so offsets carry over.
+ */
+export function motionText(text: string, rowBreaks: ReadonlyArray<number>): string {
+  if (rowBreaks.length === 0) return text;
+  const chars = text.split("");
+  for (const index of rowBreaks) if (chars[index] === "\n") chars[index] = "\t";
+  return chars.join("");
 }
 
 /** Visual selections are inclusive of the cursor; line mode takes whole lines without their break. */

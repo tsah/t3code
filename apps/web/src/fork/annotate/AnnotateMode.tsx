@@ -64,6 +64,7 @@ const MOTION_KEYS: Readonly<Record<string, Motion>> = {
   ArrowDown: "down",
   w: "wordForward",
   b: "wordBackward",
+  e: "wordEnd",
   "0": "lineStart",
   Home: "lineStart",
   "^": "firstNonBlank",
@@ -205,7 +206,7 @@ function AnnotateMode({
     }
     const paint = () => {
       const stream = readAnnotateText(source);
-      const position = clampCursor(stream.text, cursor);
+      const position = clampCursor(stream.motion, cursor);
       const rangeOf = (start: number, end: number) => {
         const range = rangeForOffsets(source, stream, start, end);
         return range ? [range] : [];
@@ -213,7 +214,7 @@ function AnnotateMode({
       const inReply = annotations.filter((annotation) => annotation.messageId === replyMessageId);
       const active = annotationAt(inReply, replyMessageId, position);
       const selected = visual
-        ? selectionRange(stream.text, visual.anchor, position, visual.mode)
+        ? selectionRange(stream.motion, visual.anchor, position, visual.mode)
         : null;
       const cursorRanges = rangeOf(position, position + 1);
       paintAnnotateHighlights({
@@ -233,7 +234,7 @@ function AnnotateMode({
     return () => observer.disconnect();
   }, [annotations, cursor, replyMessageId, source, visual]);
 
-  const readText = () => (source ? readAnnotateText(source).text : "");
+  const readText = () => (source ? readAnnotateText(source).motion : "");
 
   /**
    * Scrolls by `fraction` of the view (negative is up) and keeps the cursor at the same place on
@@ -243,7 +244,7 @@ function AnnotateMode({
     const scroller = scrollerRef.current;
     if (!source || !scroller) return;
     const before = readAnnotateText(source);
-    const position = clampCursor(before.text, cursor);
+    const position = clampCursor(before.motion, cursor);
     const cursorRect = rangeForOffsets(
       source,
       before,
@@ -261,11 +262,11 @@ function AnnotateMode({
     const stream = readAnnotateText(source);
     const target =
       y > sourceRect.bottom
-        ? applyMotion(stream.text, position, "bottom")
+        ? applyMotion(stream.motion, position, "bottom")
         : y < sourceRect.top
-          ? applyMotion(stream.text, position, "top")
+          ? applyMotion(stream.motion, position, "top")
           : offsetAtPoint(stream, x, Math.min(Math.max(y, bounds.top + 4), bounds.bottom - 4));
-    if (target !== null) setCursor(clampCursor(stream.text, target));
+    if (target !== null) setCursor(clampCursor(stream.motion, target));
   };
   const focusSurface = () => rootRef.current?.focus({ preventScroll: true });
 
@@ -306,11 +307,23 @@ function AnnotateMode({
     else composer.focusAtEnd();
   };
 
-  const openNewNote = () => {
-    const text = readText();
-    let range: { start: number; end: number } | null = null;
-    if (visual) range = selectionRange(text, visual.anchor, clampCursor(text, cursor), visual.mode);
-    if (range === null || text.slice(range.start, range.end).trim().length === 0) return;
+  const editNote = (annotation: Annotation) =>
+    setNote({
+      target: { _tag: "edit", id: annotation.id },
+      quote: annotation.selector.text,
+      value: annotation.note,
+    });
+
+  /** Annotates the selection; with no selection, edits the note under the cursor. */
+  const openNote = (underCursor: Annotation | null) => {
+    if (!visual) {
+      if (underCursor) editNote(underCursor);
+      return;
+    }
+    if (!source) return;
+    const { text, motion } = readAnnotateText(source);
+    const range = selectionRange(motion, visual.anchor, clampCursor(motion, cursor), visual.mode);
+    if (text.slice(range.start, range.end).trim().length === 0) return;
     setNote({
       target: { _tag: "new", ...range },
       quote: text.slice(range.start, range.end),
@@ -331,7 +344,7 @@ function AnnotateMode({
       const created = createAnnotation({
         id: randomUUID(),
         messageId: replyMessageId,
-        text: readText(),
+        text: source ? readAnnotateText(source).text : "",
         start: target.start,
         end: target.end,
         note: value,
@@ -409,17 +422,11 @@ function AnnotateMode({
       case "a":
       case "Enter":
         consume();
-        openNewNote();
+        openNote(underCursor);
         return;
-      case "e":
+      case "c":
         consume();
-        if (underCursor) {
-          setNote({
-            target: { _tag: "edit", id: underCursor.id },
-            quote: underCursor.selector.text,
-            value: underCursor.note,
-          });
-        }
+        if (underCursor) editNote(underCursor);
         return;
       case "d":
         consume();
@@ -465,7 +472,7 @@ function AnnotateMode({
         ? offsetForCaret(stream, selection.anchorNode, selection.anchorOffset)
         : null;
       if (offset !== null) {
-        setCursor(clampCursor(stream.text, offset));
+        setCursor(clampCursor(stream.motion, offset));
         setVisual(null);
       }
       return;
@@ -501,14 +508,14 @@ function AnnotateMode({
       : (annotationAt(annotations, replyMessageId, cursor)?.id ?? null);
   const hints: ReadonlyArray<readonly [string, string]> = [
     ["h j k l", gt`move`],
-    ["w b", gt`word`],
+    ["w b e", gt`word`],
     ["0 $", gt`line start/end`],
     ["g G", gt`top/bottom`],
     ["^D ^U", gt`half page`],
     ["v V", gt`select`],
     ["a", gt`annotate`],
     ["n N", gt`next/previous note`],
-    ["e d", gt`edit/delete note`],
+    ["c d", gt`edit/delete note`],
     ["[ ]", gt`previous/next reply`],
     [isMacPlatform(navigator.platform) ? "⌘↵" : "Ctrl+Enter", gt`send`],
     [isMacPlatform(navigator.platform) ? "⌘⇧↵" : "Ctrl+Shift+Enter", gt`to composer`],
@@ -702,6 +709,11 @@ function NoteEditor({
         maxLength={ASSISTANT_CITATION_MAX_COMMENT_LENGTH}
         value={value}
         onChange={(event) => setValue(event.target.value)}
+        // Editing a note continues it: the caret starts at the end.
+        onFocus={(event) => {
+          const end = event.currentTarget.value.length;
+          event.currentTarget.setSelectionRange(end, end);
+        }}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing) return;
           if (event.key === "Enter" && !event.shiftKey) {

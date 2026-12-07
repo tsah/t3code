@@ -7,20 +7,22 @@ Open it with `mod+y` (**Thread: Annotate Replies** in **Settings → Keybindings
 | Keys                     | Action                                                      |
 | ------------------------ | ----------------------------------------------------------- |
 | `h` `j` `k` `l` / arrows | Move by character or line                                   |
-| `w` / `b`                | Next / previous word                                        |
+| `w` / `b` / `e`          | Next word / previous word / end of word                     |
 | `0` / `^` / `$`          | Line start / first non-blank / line end                     |
 | `g` / `G`                | Top / last line                                             |
 | `PageDown` / `PageUp`    | Down / up a page, keeping the cursor's place on screen      |
 | `Ctrl+d` / `Ctrl+u`      | Down / up half a page                                       |
 | `v` / `V`                | Select characters / whole lines (press again to stop)       |
-| `a` or `Enter`           | Annotate the selection; type a note, `Enter` saves          |
+| `a` or `Enter`           | Annotate the selection, or edit the note under the cursor   |
 | `n` / `N`                | Next / previous annotation in this reply                    |
-| `e` / `d`                | Edit / delete the annotation under the cursor               |
+| `c` / `d`                | Edit / delete the annotation under the cursor               |
 | `[` / `]`                | Previous / next reply                                       |
 | `mod+Enter`              | Send all annotations as your next message                   |
 | `mod+Shift+Enter`        | Put them in the composer so you can add text before sending |
 | `D` (twice)              | Discard all annotations                                     |
 | `Esc`                    | Leave the selection, the note, or annotation mode           |
+
+A table row counts as one line: `0`, `$`, `j`, `k` and `V` work on whole rows.
 
 Notes are optional; an empty note sends a plain quote. In the note field, `Shift+Enter` adds a line and `Esc` cancels.
 
