@@ -214,7 +214,8 @@ export function LineageTreePanel(props: {
   const forest = buildLineageForest({
     threads: props.threads,
     links: applyLineageLinkEdits(props.links, edits),
-    showArchived,
+    // A search looks through everything, archived threads included.
+    showArchived: showArchived || filter.trim() !== "",
     sort,
     statusOf: (thread) => {
       const key = lineageKey(thread.environmentId, thread.id);

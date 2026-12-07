@@ -337,6 +337,23 @@ describe("flattenLineageForest", () => {
   });
 });
 
+describe("searching collapsed and settled threads", () => {
+  it("finds a match under collapsed settled and top-level threads", () => {
+    const tree = forest([
+      thread("top", { title: "Top" }),
+      thread("done", { parent: "top", status: "settled", title: "Done" }),
+      thread("deep", { parent: "done", title: "Deep needle" }),
+    ]);
+    const collapsed = lineageCollapsedKeys(tree, new Map(), null);
+    expect(flattenLineageForest(tree, collapsed, "").map((row) => row.node.thread.id)).toEqual([
+      "top",
+    ]);
+    expect(
+      flattenLineageForest(tree, collapsed, "needle").map((row) => row.node.thread.id),
+    ).toEqual(["top", "done", "deep"]);
+  });
+});
+
 describe("lineageCollapsedKeys", () => {
   const tree = forest([
     thread("one"),
