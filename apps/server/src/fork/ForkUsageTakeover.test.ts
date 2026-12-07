@@ -1,10 +1,8 @@
 import { assert, describe, expect, it } from "@effect/vitest";
 import {
-  CheckpointId,
   MessageId,
   NodeId,
   type OrchestrationV2AppThread,
-  type OrchestrationV2Checkpoint,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
@@ -27,15 +25,13 @@ import * as Stream from "effect/Stream";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as ForkThreadLinks from "./ForkThreadLinks.ts";
 import * as ForkUsageTakeover from "./ForkUsageTakeover.ts";
 import {
-  buildHandoverReport,
-  HANDOVER_LIMITS,
+  chainInstances,
+  continuationMessageId,
   pickTakeoverTarget,
   takeoverOrder,
 } from "./UsageTakeoverPlan.ts";
@@ -184,40 +180,6 @@ describe("takeover chain", () => {
   });
 });
 
-describe("handover report", () => {
-  it("keeps the goal and the last assistant message whole and stays under the cap", () => {
-    const goal = "Build the usage-limit takeover feature.";
-    const last = `Halfway through the reactor. ${"x".repeat(5_000)}`;
-    const report = buildHandoverReport({
-      oldThreadTitle: "Takeover",
-      oldThreadLink: "[Takeover](t3://thread)",
-      fromLabel: "claudeAgent (Opus 5.5)",
-      toLabel: "codex (GPT-5.5)",
-      failureMessage: "You've hit your limit.",
-      resetAt: "2026-12-08T00:00:00.000Z",
-      branch: "tsah/auto-switch",
-      worktreePath: "/work/tree",
-      messages: [
-        { role: "user", text: goal },
-        ...Array.from({ length: 40 }, (_, index) => ({
-          role: index % 2 === 0 ? ("assistant" as const) : ("user" as const),
-          text: `message ${index} ${"y".repeat(3_000)}`,
-        })),
-        { role: "assistant", text: last },
-      ],
-      changedFiles: ["apps/server/src/fork/ForkUsageTakeover.ts"],
-    });
-    expect(report.length).toBeLessThanOrEqual(HANDOVER_LIMITS.total);
-    expect(report).toContain(goal);
-    expect(report).toContain(last);
-    expect(report).toContain("Worktree `/work/tree` on branch `tsah/auto-switch`");
-    expect(report).toContain("- `apps/server/src/fork/ForkUsageTakeover.ts`");
-    expect(report).toContain("message 39");
-    expect(report).not.toContain("message 0 ");
-    expect(report).toContain("## Continue");
-  });
-});
-
 const PROJECT = ProjectId.make("project");
 const OLD = ThreadId.make("thread:old");
 const RUN = RunId.make("run:old:2");
@@ -280,25 +242,10 @@ const limitError = {
   },
 } as OrchestrationV2TurnItem;
 
-const messages = [
-  { id: MessageId.make("m1"), role: "user", text: "Build the takeover.", createdAt: at },
-  { id: MessageId.make("m2"), role: "assistant", text: "Working on the reactor.", createdAt: at },
-] as Array<OrchestrationV2ConversationMessage>;
+const userMessage = MessageId.make("m1");
 
-const checkpoints = [
-  {
-    id: CheckpointId.make("cp1"),
-    capturedAt: at,
-    files: [
-      {
-        path: "apps/server/src/fork/ForkUsageTakeover.ts",
-        kind: "added",
-        additions: 10,
-        deletions: 0,
-      },
-    ],
-  },
-] as unknown as Array<OrchestrationV2Checkpoint>;
+const messageOf = (id: MessageId, text: string) =>
+  ({ id, role: "user", text, createdAt: at }) as OrchestrationV2ConversationMessage;
 
 const failedEvent = {
   type: "run.updated",
@@ -306,47 +253,93 @@ const failedEvent = {
   payload: failedRun,
 } as OrchestrationV2DomainEvent;
 
+/**
+ * A thread on CLAUDE whose latest run failed on a usage limit. A send through ThreadManagement
+ * switches the thread and adds a run on the instance it names, as upstream's dispatch does.
+ */
 const makeHarness = (input: {
   readonly settings: Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0];
   readonly providers: ReadonlyArray<ServerProvider>;
 }) =>
   Effect.gen(function* () {
-    const threads = yield* Ref.make(new Map([[OLD, makeThread(OLD, CLAUDE)]]));
-    const launches = yield* Ref.make<Array<ThreadLaunch.ThreadLaunchInput>>([]);
+    const thread = yield* Ref.make(makeThread(OLD, CLAUDE));
+    const runs = yield* Ref.make<Array<OrchestrationV2Run>>([
+      { ...failedRun, userMessageId: userMessage } as OrchestrationV2Run,
+    ]);
+    const items = yield* Ref.make<Array<OrchestrationV2TurnItem>>([limitError]);
+    const messages = yield* Ref.make([messageOf(userMessage, "Build the takeover.")]);
+    const sends = yield* Ref.make<Array<ThreadManagement.ThreadManagementSendInput>>([]);
     const notices = yield* Ref.make<Array<string>>([]);
+
+    /** The new run fails on a usage limit too, so the next stop continues down the chain. */
+    const limitLatestRun = Effect.gen(function* () {
+      const latest = (yield* Ref.get(runs)).at(-1)!;
+      const failed = { ...latest, status: "failed", completedAt: at } as OrchestrationV2Run;
+      yield* Ref.update(runs, (all) => [...all.slice(0, -1), failed]);
+      yield* Ref.update(items, (all) => [
+        ...all,
+        { ...limitError, id: TurnItemId.make(`item:${latest.id}`), runId: latest.id },
+      ]);
+      return { type: "run.updated", threadId: OLD, payload: failed } as OrchestrationV2DomainEvent;
+    });
+
     const dependencies = Layer.mergeAll(
       Layer.mock(Orchestrator.OrchestratorV2)({ streamDomainEvents: Stream.empty }),
       Layer.mock(ProjectionStore.ProjectionStoreV2)({
         findThread: (threadId) =>
-          Ref.get(threads).pipe(Effect.map((map) => map.get(threadId) ?? null)),
-        getThreadRecords: ((threadId: ThreadId) =>
-          Ref.get(threads).pipe(
-            Effect.map((map) => ({
-              thread: map.get(threadId)!,
-              runs: threadId === OLD ? [failedRun] : [],
-              turnItems: threadId === OLD ? [limitError] : [],
-              messages,
-              checkpoints,
-            })),
-          )) as unknown as ProjectionStore.ProjectionStoreV2["Service"]["getThreadRecords"],
+          Ref.get(thread).pipe(Effect.map((value) => (value.id === threadId ? value : null))),
+        getThreadRecords: ((
+          _threadId: ThreadId,
+          _fields: unknown,
+          filter?: { messageIds?: ReadonlyArray<string>; turnItemRunIds?: ReadonlyArray<string> },
+        ) =>
+          Effect.gen(function* () {
+            return {
+              thread: yield* Ref.get(thread),
+              runs: yield* Ref.get(runs),
+              turnItems: (yield* Ref.get(items)).filter(
+                (item) =>
+                  filter?.turnItemRunIds === undefined ||
+                  filter.turnItemRunIds.includes(item.runId!),
+              ),
+              messages: (yield* Ref.get(messages)).filter(
+                (message) =>
+                  filter?.messageIds === undefined || filter.messageIds.includes(message.id),
+              ),
+            };
+          })) as unknown as ProjectionStore.ProjectionStoreV2["Service"]["getThreadRecords"],
       }),
       Layer.mock(ProviderRegistry.ProviderRegistry)({
         getProviders: Effect.succeed(input.providers),
       }),
-      Layer.mock(ThreadLaunch.ThreadLaunchService)({
-        launch: (launch) =>
+      Layer.mock(ThreadManagement.ThreadManagementService)({
+        sendToThread: (send) =>
           Effect.gen(function* () {
-            yield* Ref.update(launches, (all) => [...all, launch]);
-            const thread = makeThread(launch.threadId!, launch.modelSelection.instanceId, {
-              title: launch.title,
-              modelSelection: launch.modelSelection,
-            });
-            yield* Ref.update(threads, (map) => new Map(map).set(thread.id, thread));
+            yield* Ref.update(sends, (all) => [...all, send]);
+            const selection = send.modelSelection!;
+            yield* Ref.update(thread, (value) => ({
+              ...value,
+              providerInstanceId: selection.instanceId,
+              modelSelection: selection,
+            }));
+            const ordinal = (yield* Ref.get(runs)).length + 2;
+            const run = {
+              ...failedRun,
+              id: RunId.make(`run:old:${ordinal}`),
+              ordinal,
+              providerInstanceId: selection.instanceId,
+              modelSelection: selection,
+              userMessageId: send.messageId,
+              status: "running",
+              completedAt: null,
+            } as OrchestrationV2Run;
+            yield* Ref.update(runs, (all) => [...all, run]);
+            const message = messageOf(send.messageId, send.text);
+            yield* Ref.update(messages, (all) => [...all, message]);
             return {
-              threadId: thread.id,
-              projection: { thread } as ThreadLaunch.ThreadLaunchResult["projection"],
-              resumed: false,
-            };
+              run,
+              message,
+            } as unknown as ThreadManagement.ThreadManagementSendResult;
           }),
       }),
       Layer.mock(EventSink.EventSinkV2)({
@@ -361,28 +354,51 @@ const makeHarness = (input: {
           ]).pipe(Effect.as([])),
       }),
       IdAllocator.layer,
-      ForkThreadLinks.layer.pipe(Layer.provide(Layer.fresh(SqlitePersistence.layerMemory))),
       ServerSettings.ServerSettingsService.layerTest(input.settings),
     );
     return {
-      threads,
-      launches,
+      thread,
+      sends,
       notices,
+      limitLatestRun,
       layer: ForkUsageTakeover.layer.pipe(Layer.provideMerge(dependencies)),
     };
   });
 
+const chainSettings = {
+  forkUsageTakeover: { enabled: true, chain: CHAIN },
+  providerInstances: {
+    [PERSONAL]: { driver: ProviderDriverKind.make("claudeAgent"), enabled: true },
+    [TWEEZR]: { driver: ProviderDriverKind.make("claudeAgent"), enabled: true },
+  },
+};
+
+describe("takeover chain history", () => {
+  it("follows continuations back and stops at a message someone sent", () => {
+    const run = (ordinal: number, instanceId: ProviderInstanceId, userMessageId: string) =>
+      ({
+        id: RunId.make(`run:old:${ordinal}`),
+        providerInstanceId: instanceId,
+        userMessageId: MessageId.make(userMessageId),
+      }) as OrchestrationV2Run;
+    const runs = [
+      run(1, CODEX, "m0"),
+      run(2, CLAUDE, "m1"),
+      run(3, PERSONAL, continuationMessageId(OLD, RunId.make("run:old:2"))),
+      run(4, TWEEZR, continuationMessageId(OLD, RunId.make("run:old:3"))),
+      run(5, TWEEZR, "m2"),
+    ];
+    expect([...chainInstances(OLD, runs, runs[3]!)]).toEqual([TWEEZR, PERSONAL, CLAUDE]);
+    // A new message starts a new chain; CODEX before it does not count.
+    expect([...chainInstances(OLD, runs, runs[4]!)]).toEqual([TWEEZR]);
+  });
+});
+
 describe("ForkUsageTakeover", () => {
-  it.effect("launches one successor in the same worktree and links it to the limited thread", () =>
+  it.effect("switches the limited thread in place and sends one continuation", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
-        settings: {
-          forkUsageTakeover: { enabled: true, chain: CHAIN },
-          providerInstances: {
-            [PERSONAL]: { driver: ProviderDriverKind.make("claudeAgent"), enabled: true },
-            [TWEEZR]: { driver: ProviderDriverKind.make("claudeAgent"), enabled: true },
-          },
-        },
+        settings: chainSettings,
         providers: [
           provider(CLAUDE, limited),
           provider(PERSONAL, limited),
@@ -395,37 +411,59 @@ describe("ForkUsageTakeover", () => {
         yield* takeover.handle(failedEvent);
         // The error item's event and a repeat of the run's both arrive for the same stop.
         yield* takeover.handle(failedEvent);
-
-        const launches = yield* Ref.get(harness.launches);
-        expect(launches).toHaveLength(1);
-        const launch = launches[0]!;
-        const successor = ForkUsageTakeover.successorIds(OLD, RUN).threadId;
-        expect(launch.threadId).toBe(successor);
-        expect(launch.title).toBe("Ship takeover (takeover)");
-        expect(launch.modelSelection).toEqual(opus(TWEEZR));
-        expect(launch.runtimeMode).toBe("full-access");
-        expect(launch.workspaceStrategy).toEqual({
-          type: "existing_worktree",
-          worktreePath: "/work/tree",
-          branch: "tsah/auto-switch",
+        expect(yield* takeover.takeOver(OLD)).toEqual({
+          type: "skipped",
+          reason: "not_usage_limited",
         });
-        expect(launch.initialMessage?.text).toContain("Build the takeover.");
-        expect(launch.initialMessage?.text).toContain("Working on the reactor.");
 
-        const links = yield* ForkThreadLinks.ForkThreadLinks;
-        expect((yield* links.parentsOf([successor])).get(successor)).toEqual({
-          threadId: OLD,
-          kind: "successor",
-        });
+        const sends = yield* Ref.get(harness.sends);
+        expect(sends).toHaveLength(1);
+        const send = sends[0]!;
+        expect(send.threadId).toBe(OLD);
+        expect(send.messageId).toBe(continuationMessageId(OLD, RUN));
+        expect(send.modelSelection).toEqual(opus(TWEEZR));
+        expect(send).toMatchObject({ createdBy: "agent", creationSource: "server", mode: "auto" });
+        expect(send.text).toContain("hit its usage limit");
+        expect((yield* Ref.get(harness.thread)).providerInstanceId).toBe(TWEEZR);
         const notices = yield* Ref.get(harness.notices);
         assert.isTrue(
-          notices.length > 0 && notices.every((notice) => notice.includes("continues this work")),
+          notices.length === 1 &&
+            notices[0]!.includes("switched to claudeAgent_claude_tweezr_2 (Opus 5.5)"),
         );
       }).pipe(Effect.provide(harness.layer));
     }),
   );
 
-  it.effect("leaves a notice and launches nothing when every instance is limited", () =>
+  it.effect("moves further down the chain when the new instance is limited too", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        settings: chainSettings,
+        providers: CHAIN.map((id) => provider(id)),
+      });
+      yield* Effect.gen(function* () {
+        const takeover = yield* ForkUsageTakeover.ForkUsageTakeover;
+        yield* takeover.handle(failedEvent);
+        yield* takeover.handle(yield* harness.limitLatestRun);
+        yield* takeover.handle(yield* harness.limitLatestRun);
+        // Every instance in the chain is used now, and it does not wrap back to CLAUDE.
+        yield* harness.limitLatestRun;
+        const exhausted = yield* takeover.takeOver(OLD);
+        assert(exhausted.type === "exhausted");
+        expect(exhausted.skipped.map((entry) => entry.reason)).toEqual([
+          "already_tried",
+          "already_tried",
+          "already_tried",
+        ]);
+        expect((yield* Ref.get(harness.sends)).map((send) => send.modelSelection)).toEqual([
+          opus(PERSONAL),
+          opus(TWEEZR),
+          { instanceId: CODEX, model: "gpt-5.5" },
+        ]);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("only leaves a notice when every instance is limited", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
         settings: { forkUsageTakeover: { enabled: true } },
@@ -435,7 +473,8 @@ describe("ForkUsageTakeover", () => {
         return yield* (yield* ForkUsageTakeover.ForkUsageTakeover).takeOver(OLD);
       }).pipe(Effect.provide(harness.layer));
       expect(outcome.type).toBe("exhausted");
-      expect(yield* Ref.get(harness.launches)).toHaveLength(0);
+      expect(yield* Ref.get(harness.sends)).toHaveLength(0);
+      expect((yield* Ref.get(harness.thread)).providerInstanceId).toBe(CLAUDE);
       const notices = yield* Ref.get(harness.notices);
       expect(notices).toHaveLength(1);
       expect(notices[0]).toContain("no other provider instance could continue");
@@ -451,7 +490,7 @@ describe("ForkUsageTakeover", () => {
       yield* Effect.gen(function* () {
         yield* (yield* ForkUsageTakeover.ForkUsageTakeover).handle(failedEvent);
       }).pipe(Effect.provide(harness.layer));
-      expect(yield* Ref.get(harness.launches)).toHaveLength(0);
+      expect(yield* Ref.get(harness.sends)).toHaveLength(0);
       expect(yield* Ref.get(harness.notices)).toHaveLength(0);
     }),
   );

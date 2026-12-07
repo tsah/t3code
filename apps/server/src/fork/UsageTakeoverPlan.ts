@@ -1,13 +1,17 @@
 /**
  * Fork-only: the pure half of usage-limit takeover. Which instance takes over a limited thread,
- * on which model, and the handover message the new thread starts with.
+ * on which model, which instances this chain of takeovers already used, and the message that
+ * continues the work.
  */
 import {
   isProviderAvailable,
+  MessageId,
   type ModelSelection,
+  type OrchestrationV2Run,
   type ProviderDriverKind,
   type ProviderInstanceId,
   type ServerProvider,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { createModelSelection, resolveSelectableModel } from "@t3tools/shared/model";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
@@ -117,120 +121,50 @@ export function pickTakeoverTarget(input: {
   return { target: null, skipped };
 }
 
-export interface HandoverMessage {
-  readonly role: "user" | "assistant";
-  readonly text: string;
+/** The continuation message a takeover of `limitedRunId` sends; one per limited run. */
+export const continuationMessageId = (threadId: ThreadId, limitedRunId: string) =>
+  MessageId.make(`${continuationPrefix(threadId)}${limitedRunId}`);
+
+const continuationPrefix = (threadId: ThreadId) => `fork-takeover:${threadId}:`;
+
+/** The limited run a takeover continuation continued, or null for any other message. */
+export function continuedRunId(threadId: ThreadId, messageId: string): string | null {
+  const prefix = continuationPrefix(threadId);
+  return messageId.startsWith(prefix) ? messageId.slice(prefix.length) : null;
 }
-
-export interface HandoverInput {
-  readonly oldThreadTitle: string;
-  /** A Markdown link to the old thread. */
-  readonly oldThreadLink: string;
-  readonly fromLabel: string;
-  readonly toLabel: string;
-  readonly failureMessage: string | null;
-  readonly resetAt: string | null;
-  readonly branch: string | null;
-  readonly worktreePath: string | null;
-  /** Oldest first. */
-  readonly messages: ReadonlyArray<HandoverMessage>;
-  readonly changedFiles: ReadonlyArray<string>;
-}
-
-export const HANDOVER_LIMITS = {
-  total: 24_000,
-  goal: 4_000,
-  lastAssistant: 10_000,
-  recentMessage: 1_500,
-  recentCount: 8,
-  files: 60,
-} as const;
-
-const clip = (text: string, max: number) => {
-  const trimmed = text.trim();
-  return trimmed.length <= max
-    ? trimmed
-    : `${trimmed.slice(0, max).trimEnd()}\n[… ${trimmed.length - max} more characters]`;
-};
 
 /**
- * The new thread's first message. Built from the thread's own records, so it costs no model
- * call; it stays under `HANDOVER_LIMITS.total` by dropping the oldest recent messages first.
+ * The instances this chain of takeovers already used: the limited run's, and, while that run was
+ * itself a takeover's continuation, the run it continued. A message someone sends starts a new
+ * chain, so it is where the walk stops.
  */
-export function buildHandoverReport(input: HandoverInput): string {
-  const messages = input.messages.filter((message) => message.text.trim().length > 0);
-  const goalIndex = messages.findIndex((message) => message.role === "user");
-  const lastAssistantIndex = messages.findLastIndex((message) => message.role === "assistant");
-  const workspace =
-    input.worktreePath !== null
-      ? `Worktree \`${input.worktreePath}\`${input.branch ? ` on branch \`${input.branch}\`` : ""}.`
-      : `The project's root checkout${input.branch ? ` on branch \`${input.branch}\`` : ""}.`;
-  const stopped = [
-    `${input.fromLabel} stopped on a usage limit`,
-    input.resetAt ? ` (resets ${input.resetAt})` : "",
-    input.failureMessage ? `: ${clip(input.failureMessage, 300)}` : ".",
-  ].join("");
+export function chainInstances(
+  threadId: ThreadId,
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "providerInstanceId" | "userMessageId">>,
+  limited: Pick<OrchestrationV2Run, "id" | "providerInstanceId" | "userMessageId">,
+): ReadonlySet<ProviderInstanceId> {
+  const tried = new Set<ProviderInstanceId>();
+  const seen = new Set<string>();
+  let cursor: typeof limited | undefined = limited;
+  while (cursor !== undefined && !seen.has(cursor.id)) {
+    seen.add(cursor.id);
+    tried.add(cursor.providerInstanceId);
+    const previous = continuedRunId(threadId, cursor.userMessageId);
+    cursor = previous === null ? undefined : runs.find((run) => run.id === previous);
+  }
+  return tried;
+}
 
-  const head = [
-    `You are taking over work from ${input.oldThreadLink}, which stopped on a usage limit. You run on ${input.toLabel}.`,
-    "",
-    `- Stopped: ${stopped}`,
-    `- Workspace: ${workspace} The previous agent's changes are already in it.`,
-  ];
-  const goal =
-    goalIndex === -1
-      ? []
-      : ["", "## Original goal", "", clip(messages[goalIndex]!.text, HANDOVER_LIMITS.goal)];
-  const lastAssistant =
-    lastAssistantIndex === -1
-      ? []
-      : [
-          "",
-          "## Last assistant message",
-          "",
-          clip(messages[lastAssistantIndex]!.text, HANDOVER_LIMITS.lastAssistant),
-        ];
-  const files =
-    input.changedFiles.length === 0
-      ? []
-      : [
-          "",
-          "## Files changed in that thread",
-          "",
-          ...input.changedFiles.slice(0, HANDOVER_LIMITS.files).map((path) => `- \`${path}\``),
-          ...(input.changedFiles.length > HANDOVER_LIMITS.files
-            ? [`- … and ${input.changedFiles.length - HANDOVER_LIMITS.files} more`]
-            : []),
-        ];
-  const tail = [
-    "",
-    "## Continue",
-    "",
-    "Continue the work from where it stopped. Check `git status` and `git diff` first, do not redo finished steps, and if the last message was in the middle of a step, verify that step before going on.",
-  ];
-
-  const recent = messages
-    .map((message, index) => ({ message, index }))
-    .filter(({ index }) => index !== goalIndex && index !== lastAssistantIndex)
-    .slice(-HANDOVER_LIMITS.recentCount)
-    .map(({ message }) =>
-      [
-        "",
-        `### ${message.role === "user" ? "User" : "Assistant"}`,
-        "",
-        clip(message.text, HANDOVER_LIMITS.recentMessage),
-      ].join("\n"),
-    );
-  const fixed = [...head, ...goal, ...lastAssistant, ...files, ...tail].join("\n");
-  const recentHeading = "\n\n## Recent conversation, oldest first";
-  while (
-    recent.length > 0 &&
-    fixed.length + recentHeading.length + recent.join("\n").length > HANDOVER_LIMITS.total
-  )
-    recent.shift();
-  const recentSection =
-    recent.length === 0 ? [] : ["", "## Recent conversation, oldest first", ...recent];
-  return [...head, ...goal, ...recentSection, ...lastAssistant, ...files, ...tail]
-    .join("\n")
-    .slice(0, HANDOVER_LIMITS.total);
+/** What the new provider is asked to do. Its sender marks it as T3 Code's, not the user's. */
+export function continuationText(input: {
+  readonly threadId: ThreadId;
+  readonly fromLabel: string;
+  readonly toLabel: string;
+}): string {
+  return [
+    `Automatic usage-limit takeover: the previous provider, ${input.fromLabel}, hit its usage limit, so this thread now runs on ${input.toLabel}.`,
+    "Continue the work from where it stopped.",
+    `If you need more context than you were handed, read earlier messages with t3_thread_read on thread ${input.threadId}.`,
+    "Check `git status` and `git diff` before redoing anything, and if the last step was cut off midway, verify it before going on.",
+  ].join(" ");
 }

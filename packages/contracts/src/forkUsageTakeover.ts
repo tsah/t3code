@@ -11,8 +11,8 @@ export const ForkUsageTakeoverThreadMode = Schema.Literals(["on", "off", "inheri
 export type ForkUsageTakeoverThreadMode = typeof ForkUsageTakeoverThreadMode.Type;
 
 /**
- * Fork-only: when a run stops on a usage limit, a new thread on the next provider instance in
- * `chain` continues the work. Every field is optional so the same shape is the settings patch,
+ * Fork-only: when a run stops on a usage limit, its thread switches in place to the next provider
+ * instance in `chain` and continues the work. Every field is optional so the same shape is the settings patch,
  * and an absent field is its default: off, and an empty chain (every enabled instance, in the
  * order the server lists them, starting after the limited one).
  */
@@ -24,7 +24,7 @@ export const ForkUsageTakeoverSettings = Schema.Struct({
 });
 export type ForkUsageTakeoverSettings = typeof ForkUsageTakeoverSettings.Type;
 
-/** Whether a usage-limit stop on `threadId` hands the work to another instance. */
+/** Whether a usage-limit stop on `threadId` switches it to another instance. */
 export function forkUsageTakeoverEnabledFor(
   settings: ForkUsageTakeoverSettings | undefined,
   threadId: string,

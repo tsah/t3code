@@ -1,7 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Fork-only UI: kept out of upstream's i18n catalogs so the fork rebases cheaply. */
 /**
- * Fork-only: settings for usage-limit takeover. A run that stops on a usage limit hands its
- * thread to the next ready, unlimited instance in this order.
+ * Fork-only: settings for usage-limit takeover. A run that stops on a usage limit switches its
+ * thread, in place, to the next ready, unlimited instance in this order.
  */
 import type {
   EnvironmentId,
@@ -60,13 +60,13 @@ function TakeoverSettingsSection({
   return (
     <SettingsSection id="fork-usage-takeover" title="Usage-limit takeover">
       <SettingsRow
-        title="Hand over limited threads"
-        description="When a run stops on a usage limit, a new thread on the next provider instance continues the work in the same worktree. Turn it on or off per thread from the command palette."
+        title="Switch provider on usage limits"
+        description="When a run stops on a usage limit, the thread switches to the next provider instance and carries on, like a manual model switch. Turn it on or off per thread from the command palette."
         control={
           <Switch
             checked={current?.enabled === true}
             onCheckedChange={(checked) => update({ enabled: Boolean(checked) })}
-            aria-label="Hand over limited threads"
+            aria-label="Switch provider on usage limits"
           />
         }
       />
@@ -75,7 +75,7 @@ function TakeoverSettingsSection({
         description={
           chain.length === 0
             ? "Every enabled instance, in the order listed under Providers, starting after the limited one. Add instances to set your own order."
-            : "Tried from the entry after the limited instance, wrapping around. Instances that are signed out, limited, or already used by this takeover are skipped."
+            : "Tried from the entry after the limited instance, wrapping around. Instances that are signed out, limited, or already tried since your last message are skipped."
         }
       >
         <div className="flex flex-col gap-1.5 pb-3.5">
