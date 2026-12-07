@@ -307,6 +307,32 @@ export function lineageShowsHosts(threads: ReadonlyArray<Pick<LineageThread, "en
   return threads.some((thread) => thread.environmentId !== first);
 }
 
+/**
+ * What starts collapsed: top-level threads and settled threads, at any depth, that have children,
+ * except those on the path to `currentKey`, so the view opens on the current lineage. `toggled`
+ * holds the threads opened or closed by hand since, and wins over that default.
+ */
+export function lineageCollapsedKeys<T extends LineageThread>(
+  forest: LineageForest<T>,
+  toggled: ReadonlyMap<string, boolean>,
+  currentKey: string | null,
+): ReadonlySet<string> {
+  const currentPath = new Set<string>();
+  for (let at = currentKey; at !== null; at = forest.byKey.get(at)?.parentKey ?? null) {
+    currentPath.add(at);
+  }
+  const collapsed = new Set<string>();
+  for (const node of forest.byKey.values()) {
+    if (node.children.length === 0 || currentPath.has(node.key)) continue;
+    if (node.parentKey === null || node.status === "settled") collapsed.add(node.key);
+  }
+  for (const [key, expanded] of toggled) {
+    if (expanded) collapsed.delete(key);
+    else collapsed.add(key);
+  }
+  return collapsed;
+}
+
 export interface LineageRow<T extends LineageThread> {
   readonly node: LineageNode<T>;
   readonly depth: number;

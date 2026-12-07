@@ -6,6 +6,7 @@ import {
   applyLineageLinkEdits,
   buildLineageForest,
   flattenLineageForest,
+  lineageCollapsedKeys,
   lineageKey,
   lineageKeyAction,
   lineageMoveRefusal,
@@ -333,6 +334,46 @@ describe("flattenLineageForest", () => {
     expect(
       flattenLineageForest(tree, new Set(), "puff", hostOf).map((row) => row.node.thread.id),
     ).toEqual(["far"]);
+  });
+});
+
+describe("lineageCollapsedKeys", () => {
+  const tree = forest([
+    thread("one"),
+    thread("one-child", { parent: "one" }),
+    thread("one-grandchild", { parent: "one-child" }),
+    thread("one-done", { parent: "one", status: "settled" }),
+    thread("one-done-child", { parent: "one-done" }),
+    thread("two"),
+    thread("two-child", { parent: "two" }),
+    thread("alone"),
+  ]);
+  const key = (id: string) => lineageKey(ENV, ThreadId.make(id));
+  const sorted = (keys: ReadonlySet<string>) => [...keys].toSorted();
+
+  it("collapses top-level and settled threads, except on the path to the current thread", () => {
+    expect(sorted(lineageCollapsedKeys(tree, new Map(), key("one-grandchild")))).toEqual(
+      [key("one-done"), key("two")].toSorted(),
+    );
+    expect(sorted(lineageCollapsedKeys(tree, new Map(), key("one-done-child")))).toEqual([
+      key("two"),
+    ]);
+    expect(sorted(lineageCollapsedKeys(tree, new Map(), key("alone")))).toEqual(
+      [key("one"), key("one-done"), key("two")].toSorted(),
+    );
+    expect(sorted(lineageCollapsedKeys(tree, new Map(), null))).toEqual(
+      [key("one"), key("one-done"), key("two")].toSorted(),
+    );
+  });
+
+  it("lets threads opened or closed by hand win", () => {
+    const toggled = new Map([
+      [key("two"), true],
+      [key("one-child"), false],
+    ]);
+    expect(sorted(lineageCollapsedKeys(tree, toggled, key("one")))).toEqual(
+      [key("one-child"), key("one-done")].toSorted(),
+    );
   });
 });
 

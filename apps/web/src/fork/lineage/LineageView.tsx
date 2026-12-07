@@ -48,6 +48,7 @@ import {
   applyLineageLinkEdits,
   buildLineageForest,
   flattenLineageForest,
+  lineageCollapsedKeys,
   type LineageLinkKind,
   lineageKey,
   lineageKeyAction,
@@ -64,7 +65,7 @@ import {
 } from "./lineageTree";
 import { useLineageViewStore } from "./lineageViewStore";
 
-const NO_COLLAPSED: ReadonlySet<string> = new Set();
+const NO_TOGGLED: ReadonlyMap<string, boolean> = new Map();
 const NO_VISITS: Readonly<Record<string, string>> = {};
 
 const rowDomId = (key: string) => `fork-lineage-row-${key}`;
@@ -193,7 +194,8 @@ export function LineageTreePanel(props: {
   const localVisits = useUiStateStore((state) => state.threadLastVisitedAtById) ?? NO_VISITS;
   const [showArchived, setShowArchived] = useState(false);
   const [sort, setSort] = useState<LineageSort>("smart");
-  const [collapsed, setCollapsed] = useState(NO_COLLAPSED);
+  // Threads opened or closed by hand; the rest follow lineageCollapsedKeys.
+  const [toggled, setToggled] = useState(NO_TOGGLED);
   const [filter, setFilter] = useState("");
   const [filterOpen, setFilterOpen] = useState(false);
   // Focus follows the thread, not the position, so a live reorder never moves the cursor.
@@ -222,6 +224,7 @@ export function LineageTreePanel(props: {
       return lineageStatus(thread, { now, lastVisitedAt });
     },
   });
+  const collapsed = lineageCollapsedKeys(forest, toggled, props.initialFocusKey);
   const rows = flattenLineageForest(forest, collapsed, filter, hostOf);
   const focused = rows.some((row) => row.node.key === focusedKey)
     ? focusedKey
@@ -333,12 +336,7 @@ export function LineageTreePanel(props: {
   };
 
   const setExpanded = (key: string, expanded: boolean) => {
-    setCollapsed((current) => {
-      const next = new Set(current);
-      if (expanded) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+    setToggled((current) => new Map(current).set(key, expanded));
   };
 
   const runTreeKey = (event: KeyboardEvent<HTMLElement>, key: string) => {
