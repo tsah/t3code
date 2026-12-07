@@ -6,6 +6,7 @@
 import {
   ForkThreadLink,
   type ForkThreadLinkKind,
+  ForkThreadLinkRefusedError,
   type ForkLaunchParent,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -16,6 +17,9 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
+
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import type { ThreadManagementServiceShape } from "../orchestration-v2/ThreadManagementService.ts";
 
 export class ForkThreadLinkError extends Schema.TaggedError<ForkThreadLinkError>()(
   "ForkThreadLinkError",
@@ -43,8 +47,30 @@ export class ForkThreadLinks extends Context.Service<
       childThreadIds: ReadonlyArray<ThreadId>,
     ) => Effect.Effect<ReadonlyMap<ThreadId, ForkLaunchParent>, ForkThreadLinkError>;
     readonly list: Effect.Effect<ReadonlyArray<ForkThreadLink>, ForkThreadLinkError>;
+    /**
+     * Hangs `childThreadId` under `parentThreadId` by hand, replacing any fork link it had.
+     * Refuses a thread whose parent comes from upstream lineage or a delegation, and a parent
+     * that is the child or sits under it through any kind of link.
+     */
+    readonly attach: (
+      input: { readonly childThreadId: ThreadId; readonly parentThreadId: ThreadId },
+      threads: ForkThreadLookup,
+    ) => Effect.Effect<ForkThreadLink, ForkThreadLinkError | ForkThreadLinkRefusedError>;
+    /** Removes the child's fork link; false when it had none. */
+    readonly detach: (childThreadId: ThreadId) => Effect.Effect<boolean, ForkThreadLinkError>;
   }
 >()("t3/fork/ForkThreadLinks") {}
+
+/** What re-parenting needs to know of a thread: whether it exists, and its upstream parents. */
+export interface ForkThreadFacts {
+  /** The upstream lineage parent and the delegating thread, when the thread has them. */
+  readonly upstreamParents: ReadonlyArray<ThreadId>;
+}
+
+/** Looks a thread up in this environment; null when it does not exist or was deleted. */
+export type ForkThreadLookup = (
+  threadId: ThreadId,
+) => Effect.Effect<ForkThreadFacts | null, ForkThreadLinkError>;
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -113,7 +139,81 @@ const make = Effect.gen(function* () {
     Effect.withSpan("ForkThreadLinks.list"),
   );
 
-  return ForkThreadLinks.of({ record, parentsOf, list });
+  const writeError = (cause: unknown) => new ForkThreadLinkError({ operation: "write", cause });
+
+  const attach: ForkThreadLinks["Service"]["attach"] = Effect.fn("ForkThreadLinks.attach")(
+    function* ({ childThreadId, parentThreadId }, threads) {
+      if (childThreadId === parentThreadId) {
+        return yield* new ForkThreadLinkRefusedError({ reason: "self", threadId: childThreadId });
+      }
+      const child = yield* threads(childThreadId);
+      if (child === null) {
+        return yield* new ForkThreadLinkRefusedError({
+          reason: "not_found",
+          threadId: childThreadId,
+        });
+      }
+      if (child.upstreamParents.length > 0) {
+        return yield* new ForkThreadLinkRefusedError({
+          reason: "upstream",
+          threadId: childThreadId,
+        });
+      }
+      if ((yield* threads(parentThreadId)) === null) {
+        return yield* new ForkThreadLinkRefusedError({
+          reason: "not_found",
+          threadId: parentThreadId,
+        });
+      }
+      // Walk up from the new parent through fork links and upstream parents alike: meeting
+      // the child means the parent sits under it.
+      const forkParents = new Map<ThreadId, ThreadId>();
+      for (const link of yield* list) forkParents.set(link.childThreadId, link.parentThreadId);
+      const seen = new Set<ThreadId>();
+      const pending: ThreadId[] = [parentThreadId];
+      while (pending.length > 0) {
+        const threadId = pending.pop()!;
+        if (threadId === childThreadId) {
+          return yield* new ForkThreadLinkRefusedError({
+            reason: "cycle",
+            threadId: parentThreadId,
+          });
+        }
+        if (seen.has(threadId)) continue;
+        seen.add(threadId);
+        const forkParent = forkParents.get(threadId);
+        if (forkParent !== undefined) pending.push(forkParent);
+        pending.push(...((yield* threads(threadId))?.upstreamParents ?? []));
+      }
+      const link: ForkThreadLink = {
+        childThreadId,
+        parentThreadId,
+        kind: "attached",
+        createdAt: DateTime.formatIso(yield* DateTime.now),
+      };
+      yield* sql`
+        INSERT INTO fork_thread_links (child_thread_id, parent_thread_id, kind, created_at)
+        VALUES (${childThreadId}, ${parentThreadId}, ${link.kind}, ${link.createdAt})
+        ON CONFLICT (child_thread_id) DO UPDATE SET
+          parent_thread_id = excluded.parent_thread_id,
+          kind = excluded.kind,
+          created_at = excluded.created_at
+      `.pipe(Effect.mapError(writeError));
+      return link;
+    },
+  );
+
+  const detach: ForkThreadLinks["Service"]["detach"] = Effect.fn("ForkThreadLinks.detach")(
+    function* (childThreadId) {
+      const removed = yield* sql<{ readonly childThreadId: string }>`
+        DELETE FROM fork_thread_links WHERE child_thread_id = ${childThreadId}
+        RETURNING child_thread_id AS "childThreadId"
+      `.pipe(Effect.mapError(writeError));
+      return removed.length > 0;
+    },
+  );
+
+  return ForkThreadLinks.of({ record, parentsOf, list, attach, detach });
 });
 
 export const layer = Layer.effect(ForkThreadLinks, make);
@@ -139,6 +239,49 @@ export const parentsOfIfAvailable = (childThreadIds: ReadonlyArray<ThreadId>) =>
         : Effect.succeed<ReadonlyMap<ThreadId, ForkLaunchParent>>(new Map()),
     ),
   );
+
+/** Facts from the orchestrator's shells: lineage parent and delegating thread are upstream. */
+export const threadLookupFrom =
+  (getThreadShell: ThreadManagementServiceShape["getThreadShell"]): ForkThreadLookup =>
+  (threadId) =>
+    getThreadShell(threadId).pipe(
+      Effect.mapError((cause) => new ForkThreadLinkError({ operation: "read", cause })),
+      Effect.map((shell) =>
+        shell === null || shell.deletedAt !== null
+          ? null
+          : {
+              upstreamParents: [
+                ...(shell.lineage.parentThreadId === null ? [] : [shell.lineage.parentThreadId]),
+                ...(shell.delegatedFrom == null ? [] : [shell.delegatedFrom.threadId]),
+              ],
+            },
+      ),
+    );
+
+const linksUnavailable = Effect.die("Fork thread links are not available on this server.");
+
+/** Body of the `fork.threadLinks.attach` RPC. */
+export const attachForRpc = Effect.fn("ForkThreadLinks.attachForRpc")(function* (input: {
+  readonly childThreadId: ThreadId;
+  readonly parentThreadId: ThreadId;
+}) {
+  const links = yield* Effect.serviceOption(ForkThreadLinks);
+  if (links._tag === "None") return yield* linksUnavailable;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const link = yield* links.value
+    .attach(input, threadLookupFrom(threads.getThreadShell))
+    .pipe(Effect.catchTags({ ForkThreadLinkError: Effect.die }));
+  return { link };
+});
+
+/** Body of the `fork.threadLinks.detach` RPC. */
+export const detachForRpc = Effect.fn("ForkThreadLinks.detachForRpc")(function* (input: {
+  readonly childThreadId: ThreadId;
+}) {
+  const links = yield* Effect.serviceOption(ForkThreadLinks);
+  if (links._tag === "None") return yield* linksUnavailable;
+  return { detached: yield* links.value.detach(input.childThreadId).pipe(Effect.orDie) };
+});
 
 /** Body of the `fork.threadLinks.list` RPC. */
 export const listForRpc = Effect.serviceOption(ForkThreadLinks).pipe(

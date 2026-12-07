@@ -2,139 +2,309 @@
  * Fork-only: the thread tree behind the lineage view. Pure, so the view rebuilds it only when
  * its inputs change.
  */
-import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import {
+  effectiveSnoozed,
+  type ThreadSnoozeShell,
+} from "@t3tools/client-runtime/state/thread-settled";
+import {
+  hasUnseenCompletion,
+  resolveThreadListRowStatus,
+  type ThreadListRowStatusInput,
+} from "@t3tools/client-runtime/state/thread-status";
 import type { EnvironmentId, ForkThreadLink, ThreadId } from "@t3tools/contracts";
 
-export type LineageLinkKind = "fork" | "subagent" | "delegated" | "launched" | "successor";
+export type LineageLinkKind =
+  | "fork"
+  | "subagent"
+  | "delegated"
+  | "launched"
+  | "successor"
+  | "attached";
 
 export type LineageThread = Pick<
   EnvironmentThreadShell,
-  "id" | "lineage" | "delegatedFrom" | "archivedAt" | "createdAt" | "updatedAt"
+  "id" | "environmentId" | "lineage" | "delegatedFrom" | "archivedAt" | "createdAt" | "updatedAt"
 >;
+
+/** A thread's key across environments: thread ids are only unique within one. */
+export const lineageKey = (environmentId: EnvironmentId, threadId: ThreadId): string =>
+  scopedThreadKey(scopeThreadRef(environmentId, threadId));
+
+/**
+ * What a row says about its thread, most pressing first. Smart order ranks by this, so the
+ * order of this list is the order of the view.
+ */
+const LINEAGE_STATUSES = [
+  // Needs you: the agent or a guest waits on the user.
+  "approval",
+  "input",
+  "request",
+  // Broken: a failed run the user has not seen, or a usage limit.
+  "failed",
+  "limited",
+  "running",
+  // Running but held by others: a thread it waits on, background work, its subagents.
+  "waiting",
+  // Finished and not yet read.
+  "unread",
+  "idle",
+  "stopped",
+  // Its environment is not connected, so its state is unknown.
+  "offline",
+  "snoozed",
+  "settled",
+  "archived",
+] as const;
+export type LineageStatus = (typeof LINEAGE_STATUSES)[number];
+
+const STATUS_RANK: Record<LineageStatus, number> = {
+  approval: 0,
+  input: 0,
+  request: 0,
+  failed: 1,
+  limited: 1,
+  running: 2,
+  waiting: 3,
+  unread: 4,
+  idle: 5,
+  stopped: 5,
+  offline: 6,
+  snoozed: 7,
+  settled: 8,
+  archived: 9,
+};
+
+export const lineageStatusRank = (status: LineageStatus): number => STATUS_RANK[status];
+
+export type LineageStatusInput = ThreadListRowStatusInput &
+  ThreadSnoozeShell &
+  Pick<EnvironmentThreadShell, "archivedAt" | "settledOverride">;
+
+/**
+ * The sidebar's row status, with its snooze, settle and unread rules, as one word. A raised hand
+ * (approval, question, guest, fresh failure) already ends a snooze in `effectiveSnoozed`.
+ */
+export function lineageStatus(
+  thread: LineageStatusInput,
+  options: { readonly now: string; readonly lastVisitedAt: string | null | undefined },
+): LineageStatus {
+  if (thread.archivedAt !== null) return "archived";
+  const visited = { ...thread, lastVisitedAt: options.lastVisitedAt };
+  const status = resolveThreadListRowStatus(visited);
+  if (status === "approval" || status === "input" || status === "request") return status;
+  if (effectiveSnoozed(thread, { now: options.now })) return "snoozed";
+  switch (status) {
+    case "failed":
+    case "limited":
+    case "waiting":
+      return status;
+    case "preparing":
+    case "working":
+      return "running";
+    case "connecting":
+    case "reconnecting":
+    case "offline":
+      return "offline";
+    case "ready":
+      break;
+  }
+  if (thread.settledOverride === "settled") return "settled";
+  if (hasUnseenCompletion(visited)) return "unread";
+  const run = thread.latestRun?.status;
+  return run === "interrupted" || run === "cancelled" ? "stopped" : "idle";
+}
+
+/** What a waiting thread waits on, for its label. */
+export function lineageWaitReason(
+  thread: Pick<
+    EnvironmentThreadShell,
+    "blockedOnThreadWait" | "runningSubagentCount" | "pendingBackgroundTasks"
+  >,
+): "thread" | "subagents" | "background" {
+  if (thread.blockedOnThreadWait === true) return "thread";
+  if ((thread.runningSubagentCount ?? 0) > 0) return "subagents";
+  return "background";
+}
+
+export type LineageSort = "smart" | "recent";
 
 export interface LineageNode<T extends LineageThread> {
   readonly thread: T;
+  readonly key: string;
   /** How this thread hangs from its parent; null for a root. */
   readonly kind: LineageLinkKind | null;
-  readonly parentId: ThreadId | null;
+  readonly parentKey: string | null;
+  readonly status: LineageStatus;
+  /** The most pressing status in this subtree, its own included. */
+  readonly subtreeStatus: LineageStatus;
+  /** The newest update in this subtree. */
+  readonly latestAt: string;
   readonly children: ReadonlyArray<LineageNode<T>>;
 }
 
 export interface LineageForest<T extends LineageThread> {
   readonly roots: ReadonlyArray<LineageNode<T>>;
-  readonly byId: ReadonlyMap<ThreadId, LineageNode<T>>;
+  readonly byKey: ReadonlyMap<string, LineageNode<T>>;
 }
 
 interface ParentLink {
-  readonly parentId: ThreadId;
+  readonly parentKey: string;
   readonly kind: LineageLinkKind;
 }
 
 /**
- * Upstream lineage wins over a local delegation, which wins over a fork link: a thread has one
- * parent here even when several records name one.
+ * Upstream lineage wins over a delegation, which wins over a fork link: a thread has one parent
+ * here even when several records name one. Lineage and fork links stay inside one environment;
+ * a delegation names its parent's environment, so it can cross to another.
  */
 function directParent(
   thread: LineageThread,
-  environmentId: EnvironmentId,
-  forkLinks: ReadonlyMap<ThreadId, ForkThreadLink>,
-  known: ReadonlyMap<ThreadId, LineageThread>,
+  forkLinks: ReadonlyMap<string, ForkThreadLink>,
+  known: ReadonlyMap<string, LineageThread>,
 ): ParentLink | null {
   const lineageParent = thread.lineage.parentThreadId;
-  if (lineageParent !== null && known.has(lineageParent)) {
-    return { parentId: lineageParent, kind: thread.lineage.relationshipToParent ?? "fork" };
+  if (lineageParent !== null) {
+    const parentKey = lineageKey(thread.environmentId, lineageParent);
+    if (known.has(parentKey)) {
+      return { parentKey, kind: thread.lineage.relationshipToParent ?? "fork" };
+    }
   }
   const delegated = thread.delegatedFrom;
-  if (delegated && delegated.environmentId === environmentId && known.has(delegated.threadId)) {
-    return { parentId: delegated.threadId, kind: "delegated" };
+  if (delegated) {
+    const parentKey = lineageKey(delegated.environmentId, delegated.threadId);
+    if (known.has(parentKey)) return { parentKey, kind: "delegated" };
   }
-  const link = forkLinks.get(thread.id);
-  if (link !== undefined && known.has(link.parentThreadId)) {
-    return { parentId: link.parentThreadId, kind: link.kind };
+  const link = forkLinks.get(lineageKey(thread.environmentId, thread.id));
+  if (link !== undefined) {
+    const parentKey = lineageKey(thread.environmentId, link.parentThreadId);
+    if (known.has(parentKey)) return { parentKey, kind: link.kind };
   }
   return null;
 }
 
-const byUpdatedDesc = (left: LineageThread, right: LineageThread) =>
-  right.updatedAt.localeCompare(left.updatedAt);
-const byCreatedAsc = (left: LineageThread, right: LineageThread) =>
-  left.createdAt.localeCompare(right.createdAt);
+const newerFirst = (left: string, right: string) => right.localeCompare(left);
+
+function compareNodes<T extends LineageThread>(
+  sort: LineageSort,
+  roots: boolean,
+): (left: LineageNode<T>, right: LineageNode<T>) => number {
+  if (sort === "smart") {
+    return (left, right) =>
+      STATUS_RANK[left.subtreeStatus] - STATUS_RANK[right.subtreeStatus] ||
+      newerFirst(left.latestAt, right.latestAt) ||
+      left.key.localeCompare(right.key);
+  }
+  // Recent: lineages by their newest activity, children in the order they began.
+  return roots
+    ? (left, right) =>
+        newerFirst(left.latestAt, right.latestAt) || left.key.localeCompare(right.key)
+    : (left, right) =>
+        left.thread.createdAt.localeCompare(right.thread.createdAt) ||
+        left.key.localeCompare(right.key);
+}
 
 /**
- * Builds the forest of `threads` (one environment's). A hidden archived thread's children hang
- * from its nearest shown ancestor, keeping their own link kind. Roots sort by last update,
- * children by creation.
+ * The forest of `threads` from every environment. A hidden archived thread's children hang from
+ * its nearest shown ancestor. Smart sort ranks each level by its most pressing descendant, so a
+ * quiet parent whose child needs you rises with its children; ties go to the newest activity.
  */
 export function buildLineageForest<T extends LineageThread>(input: {
   readonly threads: ReadonlyArray<T>;
-  readonly links: ReadonlyArray<ForkThreadLink>;
-  readonly environmentId: EnvironmentId;
+  /** Each environment's fork links; an environment without the RPC has none. */
+  readonly links: ReadonlyMap<EnvironmentId, ReadonlyArray<ForkThreadLink>>;
   readonly showArchived: boolean;
+  readonly sort: LineageSort;
+  readonly statusOf: (thread: T) => LineageStatus;
 }): LineageForest<T> {
-  const known = new Map<ThreadId, T>();
-  for (const thread of input.threads) known.set(thread.id, thread);
-  const forkLinks = new Map<ThreadId, ForkThreadLink>();
-  for (const link of input.links) forkLinks.set(link.childThreadId, link);
+  const known = new Map<string, T>();
+  for (const thread of input.threads)
+    known.set(lineageKey(thread.environmentId, thread.id), thread);
+  const forkLinks = new Map<string, ForkThreadLink>();
+  for (const [environmentId, links] of input.links) {
+    for (const link of links) forkLinks.set(lineageKey(environmentId, link.childThreadId), link);
+  }
 
-  const parents = new Map<ThreadId, ParentLink>();
-  for (const thread of input.threads) {
-    const parent = directParent(thread, input.environmentId, forkLinks, known);
-    if (parent !== null) parents.set(thread.id, parent);
+  const parents = new Map<string, ParentLink>();
+  for (const [key, thread] of known) {
+    const parent = directParent(thread, forkLinks, known);
+    if (parent !== null) parents.set(key, parent);
   }
   // A cycle has no root to hang from; cut it at the thread that closes it.
-  for (const thread of input.threads) {
-    const seen = new Set<ThreadId>([thread.id]);
-    let current = parents.get(thread.id);
+  for (const key of known.keys()) {
+    const seen = new Set<string>([key]);
+    let current = parents.get(key);
     while (current !== undefined) {
-      if (seen.has(current.parentId)) {
-        parents.delete(thread.id);
+      if (seen.has(current.parentKey)) {
+        parents.delete(key);
         break;
       }
-      seen.add(current.parentId);
-      current = parents.get(current.parentId);
+      seen.add(current.parentKey);
+      current = parents.get(current.parentKey);
     }
   }
 
   const isShown = (thread: T) => input.showArchived || thread.archivedAt === null;
-  const shownParent = (thread: T): ParentLink | null => {
-    const own = parents.get(thread.id);
+  const shownParent = (key: string): ParentLink | null => {
+    const own = parents.get(key);
     if (own === undefined) return null;
-    let parentId: ThreadId | undefined = own.parentId;
-    while (parentId !== undefined) {
-      const parent = known.get(parentId)!;
-      if (isShown(parent)) return { parentId, kind: own.kind };
-      parentId = parents.get(parentId)?.parentId;
+    let parentKey: string | undefined = own.parentKey;
+    while (parentKey !== undefined) {
+      if (isShown(known.get(parentKey)!)) return { parentKey, kind: own.kind };
+      parentKey = parents.get(parentKey)?.parentKey;
     }
     return null;
   };
 
-  const childrenOf = new Map<ThreadId | null, T[]>();
-  const kindOf = new Map<ThreadId, ParentLink | null>();
-  for (const thread of input.threads) {
+  const childrenOf = new Map<string | null, string[]>();
+  const linkOf = new Map<string, ParentLink | null>();
+  for (const [key, thread] of known) {
     if (!isShown(thread)) continue;
-    const parent = shownParent(thread);
-    kindOf.set(thread.id, parent);
-    const key = parent?.parentId ?? null;
-    const siblings = childrenOf.get(key);
-    if (siblings === undefined) childrenOf.set(key, [thread]);
-    else siblings.push(thread);
+    const parent = shownParent(key);
+    linkOf.set(key, parent);
+    const parentKey = parent?.parentKey ?? null;
+    const siblings = childrenOf.get(parentKey);
+    if (siblings === undefined) childrenOf.set(parentKey, [key]);
+    else siblings.push(key);
   }
 
-  const byId = new Map<ThreadId, LineageNode<T>>();
-  const build = (thread: T): LineageNode<T> => {
-    const parent = kindOf.get(thread.id) ?? null;
+  const byChild = compareNodes<T>(input.sort, false);
+  const byKey = new Map<string, LineageNode<T>>();
+  const build = (key: string): LineageNode<T> => {
+    const thread = known.get(key)!;
+    const parent = linkOf.get(key) ?? null;
+    const children = (childrenOf.get(key) ?? []).map(build).toSorted(byChild);
+    const status = input.statusOf(thread);
+    let subtreeStatus = status;
+    let latestAt = thread.updatedAt;
+    for (const child of children) {
+      if (STATUS_RANK[child.subtreeStatus] < STATUS_RANK[subtreeStatus]) {
+        subtreeStatus = child.subtreeStatus;
+      }
+      if (child.latestAt > latestAt) latestAt = child.latestAt;
+    }
     const node: LineageNode<T> = {
       thread,
+      key,
       kind: parent?.kind ?? null,
-      parentId: parent?.parentId ?? null,
-      children: (childrenOf.get(thread.id) ?? []).toSorted(byCreatedAsc).map(build),
+      parentKey: parent?.parentKey ?? null,
+      status,
+      subtreeStatus,
+      latestAt,
+      children,
     };
-    byId.set(thread.id, node);
+    byKey.set(key, node);
     return node;
   };
-  const roots = (childrenOf.get(null) ?? []).toSorted(byUpdatedDesc).map(build);
-  return { roots, byId };
+  const roots = (childrenOf.get(null) ?? []).map(build).toSorted(compareNodes(input.sort, true));
+  return { roots, byKey };
+}
+
+/** Hosts are worth a column only when the threads come from more than one environment. */
+export function lineageShowsHosts(threads: ReadonlyArray<Pick<LineageThread, "environmentId">>) {
+  const first = threads[0]?.environmentId;
+  return threads.some((thread) => thread.environmentId !== first);
 }
 
 export interface LineageRow<T extends LineageThread> {
@@ -144,19 +314,20 @@ export interface LineageRow<T extends LineageThread> {
 }
 
 /**
- * The rows on screen, depth first. With a filter, rows whose title matches show with their
- * ancestors, opened whatever `collapsed` says.
+ * The rows on screen, depth first. With a filter, rows whose title or host matches show with
+ * their ancestors, opened whatever `collapsed` says.
  */
 export function flattenLineageForest<T extends LineageThread & { readonly title: string }>(
   forest: LineageForest<T>,
-  collapsed: ReadonlySet<ThreadId>,
+  collapsed: ReadonlySet<string>,
   filter: string,
+  hostOf: (environmentId: EnvironmentId) => string | undefined = () => undefined,
 ): ReadonlyArray<LineageRow<T>> {
   const query = filter.trim().toLocaleLowerCase();
   const rows: LineageRow<T>[] = [];
   if (query === "") {
     const visit = (node: LineageNode<T>, depth: number) => {
-      const expanded = node.children.length > 0 && !collapsed.has(node.thread.id);
+      const expanded = node.children.length > 0 && !collapsed.has(node.key);
       rows.push({ node, depth, expanded });
       if (expanded) for (const child of node.children) visit(child, depth + 1);
     };
@@ -165,7 +336,9 @@ export function flattenLineageForest<T extends LineageThread & { readonly title:
   }
   const matches = new Map<LineageNode<T>, boolean>();
   const anyMatch = (node: LineageNode<T>): boolean => {
-    let result = node.thread.title.toLocaleLowerCase().includes(query);
+    let result =
+      node.thread.title.toLocaleLowerCase().includes(query) ||
+      (hostOf(node.thread.environmentId)?.toLocaleLowerCase().includes(query) ?? false);
     for (const child of node.children) result = anyMatch(child) || result;
     matches.set(node, result);
     return result;
@@ -182,10 +355,10 @@ export function flattenLineageForest<T extends LineageThread & { readonly title:
 }
 
 export type LineageKeyAction =
-  | { readonly type: "focus"; readonly threadId: ThreadId }
-  | { readonly type: "collapse"; readonly threadId: ThreadId }
-  | { readonly type: "expand"; readonly threadId: ThreadId }
-  | { readonly type: "open"; readonly threadId: ThreadId }
+  | { readonly type: "focus"; readonly key: string }
+  | { readonly type: "collapse"; readonly key: string }
+  | { readonly type: "expand"; readonly key: string }
+  | { readonly type: "open"; readonly key: string }
   | { readonly type: "none" };
 
 const NONE: LineageKeyAction = { type: "none" };
@@ -193,15 +366,15 @@ const NONE: LineageKeyAction = { type: "none" };
 /** What a tree key does at the focused row, vim keys and arrows alike. */
 export function lineageKeyAction<T extends LineageThread>(
   rows: ReadonlyArray<LineageRow<T>>,
-  focusedId: ThreadId | null,
+  focusedKey: string | null,
   key: string,
 ): LineageKeyAction {
   if (rows.length === 0) return NONE;
-  const index = rows.findIndex((row) => row.node.thread.id === focusedId);
+  const index = rows.findIndex((row) => row.node.key === focusedKey);
   const row = index === -1 ? undefined : rows[index];
   const focusAt = (at: number): LineageKeyAction => ({
     type: "focus",
-    threadId: rows[Math.max(0, Math.min(rows.length - 1, at))]!.node.thread.id,
+    key: rows[Math.max(0, Math.min(rows.length - 1, at))]!.node.key,
   });
   switch (key) {
     case "j":
@@ -217,42 +390,68 @@ export function lineageKeyAction<T extends LineageThread>(
     case "h":
     case "ArrowLeft":
       if (row === undefined) return focusAt(0);
-      if (row.expanded) return { type: "collapse", threadId: row.node.thread.id };
-      return row.node.parentId === null ? NONE : { type: "focus", threadId: row.node.parentId };
+      if (row.expanded) return { type: "collapse", key: row.node.key };
+      return row.node.parentKey === null ? NONE : { type: "focus", key: row.node.parentKey };
     case "l":
     case "ArrowRight":
       if (row === undefined) return focusAt(0);
       if (row.node.children.length === 0) return NONE;
-      if (!row.expanded) return { type: "expand", threadId: row.node.thread.id };
+      if (!row.expanded) return { type: "expand", key: row.node.key };
       return focusAt(index + 1);
     case "Enter":
-      return row === undefined ? NONE : { type: "open", threadId: row.node.thread.id };
+      return row === undefined ? NONE : { type: "open", key: row.node.key };
     default:
       return NONE;
   }
 }
 
-export type LineageStatus = "running" | "input" | "idle" | "error" | "stopped";
+/** Why a thread cannot move where the user asked, or null when it can. */
+export type LineageMoveRefusal = "upstream" | "self" | "cycle" | "other-host" | "top-level";
 
-/** The sidebar's status, folded into the five the lineage view shows. */
-export function lineageStatus(
-  thread: Parameters<typeof resolveThreadListStatus>[0] & Pick<EnvironmentThreadShell, "latestRun">,
-): LineageStatus {
-  switch (resolveThreadListStatus(thread)) {
-    case "approval":
-    case "input":
-    case "request":
-      return "input";
-    case "preparing":
-    case "working":
-    case "waiting":
-      return "running";
-    case "failed":
-    case "limited":
-      return "error";
-    default:
-      return thread.latestRun?.status === "interrupted" || thread.latestRun?.status === "cancelled"
-        ? "stopped"
-        : "idle";
+/**
+ * Only fork links move. A thread whose parent is upstream lineage (fork, subagent) or a
+ * delegation keeps it: those drive the stop cascade and subagent views. The server checks the
+ * same rules; this answers at once, before a round trip. `targetKey` null detaches.
+ */
+export function lineageMoveRefusal<T extends LineageThread>(
+  forest: LineageForest<T>,
+  childKey: string,
+  targetKey: string | null,
+): LineageMoveRefusal | null {
+  const child = forest.byKey.get(childKey);
+  if (child === undefined) return "self";
+  if (child.thread.lineage.parentThreadId !== null || child.thread.delegatedFrom) return "upstream";
+  if (targetKey === null) return child.kind === null ? "top-level" : null;
+  if (targetKey === childKey) return "self";
+  const target = forest.byKey.get(targetKey);
+  if (target === undefined) return "self";
+  if (target.thread.environmentId !== child.thread.environmentId) return "other-host";
+  for (let at: string | null = target.parentKey; at !== null;) {
+    if (at === childKey) return "cycle";
+    at = forest.byKey.get(at)?.parentKey ?? null;
   }
+  return null;
+}
+
+/** A fork link change the view shows before the server's list catches up; null detaches. */
+export interface LineageLinkEdit {
+  readonly environmentId: EnvironmentId;
+  readonly childThreadId: ThreadId;
+  readonly link: ForkThreadLink | null;
+}
+
+/** `links` with `edits` applied, later edits winning. */
+export function applyLineageLinkEdits(
+  links: ReadonlyMap<EnvironmentId, ReadonlyArray<ForkThreadLink>>,
+  edits: ReadonlyArray<LineageLinkEdit>,
+): ReadonlyMap<EnvironmentId, ReadonlyArray<ForkThreadLink>> {
+  if (edits.length === 0) return links;
+  const result = new Map(links);
+  for (const edit of edits) {
+    const kept = (result.get(edit.environmentId) ?? []).filter(
+      (link) => link.childThreadId !== edit.childThreadId,
+    );
+    result.set(edit.environmentId, edit.link === null ? kept : [...kept, edit.link]);
+  }
+  return result;
 }

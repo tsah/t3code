@@ -38,6 +38,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.projectsMutate]: "orchestration",
   [WS_METHODS.serverProbe]: "server",
   [WS_METHODS.forkThreadLinksList]: "fork", // Fork-only
+  [WS_METHODS.forkThreadLinksAttach]: "fork", // Fork-only
+  [WS_METHODS.forkThreadLinksDetach]: "fork", // Fork-only
   [WS_METHODS.serverGetConfig]: "server",
   [WS_METHODS.serverGetNpmRelease]: "server",
   [WS_METHODS.serverRefreshProviders]: "server",

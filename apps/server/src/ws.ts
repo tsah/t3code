@@ -3191,6 +3191,8 @@ export const layerWsRpc = (
             Effect.andThen(scheduledTasks.getWebhookDelivery(input)),
           ),
         [WS_METHODS.forkThreadLinksList]: (_input) => ForkThreadLinks.listForRpc, // Fork-only
+        [WS_METHODS.forkThreadLinksAttach]: (input) => ForkThreadLinks.attachForRpc(input), // Fork-only
+        [WS_METHODS.forkThreadLinksDetach]: (input) => ForkThreadLinks.detachForRpc(input), // Fork-only
         [WS_METHODS.serverProbe]: (_input) =>
           Effect.map(DateTime.now, (now) => ({ serverTime: DateTime.formatIso(now) })),
         [WS_METHODS.serverGetConfig]: (_input) =>

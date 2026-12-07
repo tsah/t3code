@@ -1,21 +1,30 @@
 import { EnvironmentId, type ForkThreadLink, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { makeThreadFixture } from "../../test-fixtures";
 import {
+  applyLineageLinkEdits,
   buildLineageForest,
   flattenLineageForest,
+  lineageKey,
   lineageKeyAction,
+  lineageMoveRefusal,
+  lineageShowsHosts,
+  type LineageSort,
+  type LineageStatus,
+  lineageStatus,
   type LineageThread,
 } from "./lineageTree";
 
 const ENV = EnvironmentId.make("env-1");
 const OTHER_ENV = EnvironmentId.make("env-2");
 
-type TestThread = LineageThread & { readonly title: string };
+type TestThread = LineageThread & { readonly title: string; readonly status: LineageStatus };
 
 function thread(
   id: string,
   options: {
+    readonly environmentId?: EnvironmentId;
     readonly parent?: string;
     readonly relationship?: "fork" | "subagent";
     readonly delegatedFrom?: { readonly environmentId: EnvironmentId; readonly threadId: string };
@@ -23,11 +32,14 @@ function thread(
     readonly createdAt?: string;
     readonly updatedAt?: string;
     readonly title?: string;
+    readonly status?: LineageStatus;
   } = {},
 ): TestThread {
   return {
     id: ThreadId.make(id),
+    environmentId: options.environmentId ?? ENV,
     title: options.title ?? id,
+    status: options.status ?? "idle",
     lineage: {
       parentThreadId: options.parent === undefined ? null : ThreadId.make(options.parent),
       relationshipToParent: options.parent === undefined ? null : (options.relationship ?? "fork"),
@@ -56,20 +68,32 @@ function link(child: string, parent: string, kind: ForkThreadLink["kind"]): Fork
   };
 }
 
-function shape(
+function forest(
   threads: ReadonlyArray<TestThread>,
-  links: ReadonlyArray<ForkThreadLink> = [],
-  showArchived = false,
+  options: {
+    readonly links?: ReadonlyMap<EnvironmentId, ReadonlyArray<ForkThreadLink>>;
+    readonly showArchived?: boolean;
+    readonly sort?: LineageSort;
+  } = {},
 ) {
-  const forest = buildLineageForest({ threads, links, environmentId: ENV, showArchived });
-  return flattenLineageForest(forest, new Set(), "").map(
+  return buildLineageForest({
+    threads,
+    links: options.links ?? new Map(),
+    showArchived: options.showArchived ?? false,
+    sort: options.sort ?? "recent",
+    statusOf: (thread) => thread.status,
+  });
+}
+
+function shape(...args: Parameters<typeof forest>) {
+  return flattenLineageForest(forest(...args), new Set(), "").map(
     (row) =>
       `${"  ".repeat(row.depth)}${row.node.thread.id}${row.node.kind ? `:${row.node.kind}` : ""}`,
   );
 }
 
 describe("buildLineageForest", () => {
-  it("joins upstream lineage, local delegation and fork links into one tree", () => {
+  it("joins upstream lineage, delegation and fork links into one tree", () => {
     expect(
       shape(
         [
@@ -79,29 +103,73 @@ describe("buildLineageForest", () => {
           thread("launched", { createdAt: "2026-01-03T00:00:00.000Z" }),
           thread("next", {}),
           thread("delegated", { delegatedFrom: { environmentId: ENV, threadId: "launched" } }),
-          thread("remote", { delegatedFrom: { environmentId: OTHER_ENV, threadId: "root" } }),
           thread("orphan", { parent: "missing" }),
         ],
-        [link("launched", "root", "launched"), link("next", "launched", "successor")],
+        {
+          links: new Map([
+            [ENV, [link("launched", "root", "launched"), link("next", "launched", "successor")]],
+          ]),
+        },
       ),
     ).toEqual([
       "root",
       "  sub:subagent",
       "  forked:fork",
       "  launched:launched",
-      "    next:successor",
       "    delegated:delegated",
-      "remote",
+      "    next:successor",
       "orphan",
+    ]);
+  });
+
+  it("joins environments: delegation crosses them, lineage and fork links do not", () => {
+    const rows = flattenLineageForest(
+      forest(
+        [
+          thread("root", { updatedAt: "2026-01-05T00:00:00.000Z" }),
+          // Same thread id on another host: a different thread.
+          thread("root", { environmentId: OTHER_ENV }),
+          thread("remote", {
+            environmentId: OTHER_ENV,
+            delegatedFrom: { environmentId: ENV, threadId: "root" },
+          }),
+          thread("remote-fork", { environmentId: OTHER_ENV, parent: "root" }),
+          thread("cross-link", { environmentId: OTHER_ENV }),
+          thread("lost", {
+            environmentId: OTHER_ENV,
+            delegatedFrom: { environmentId: EnvironmentId.make("gone"), threadId: "root" },
+          }),
+        ],
+        // A link names threads of its own environment, so this one hangs from OTHER_ENV's root.
+        { links: new Map([[OTHER_ENV, [link("cross-link", "root", "launched")]]]) },
+      ),
+      new Set(),
+      "",
+    );
+    expect(
+      rows.map(
+        (row) => `${"  ".repeat(row.depth)}${row.node.thread.environmentId}/${row.node.thread.id}`,
+      ),
+    ).toEqual([
+      "env-1/root",
+      "  env-2/remote",
+      "env-2/lost",
+      "env-2/root",
+      "  env-2/cross-link",
+      "  env-2/remote-fork",
     ]);
   });
 
   it("prefers upstream lineage over a fork link and breaks cycles", () => {
     expect(
-      shape(
-        [thread("a"), thread("b", { parent: "a", relationship: "subagent" }), thread("c")],
-        [link("b", "c", "launched"), link("a", "b", "launched"), link("c", "c", "successor")],
-      ),
+      shape([thread("a"), thread("b", { parent: "a", relationship: "subagent" }), thread("c")], {
+        links: new Map([
+          [
+            ENV,
+            [link("b", "c", "launched"), link("a", "b", "launched"), link("c", "c", "successor")],
+          ],
+        ]),
+      }),
     ).toEqual(["a", "  b:subagent", "c"]);
   });
 
@@ -112,68 +180,227 @@ describe("buildLineageForest", () => {
       thread("child", { parent: "archived", relationship: "subagent" }),
     ];
     expect(shape(threads)).toEqual(["root", "  child:subagent"]);
-    expect(shape(threads, [], true)).toEqual(["root", "  archived:fork", "    child:subagent"]);
+    expect(shape(threads, { showArchived: true })).toEqual([
+      "root",
+      "  archived:fork",
+      "    child:subagent",
+    ]);
+  });
+
+  it("smart sort ranks lineages by their most pressing thread, then by recency", () => {
+    const threads = [
+      thread("busy", { status: "running", updatedAt: "2026-01-09T00:00:00.000Z" }),
+      thread("quiet", { status: "idle", updatedAt: "2026-01-02T00:00:00.000Z" }),
+      thread("asks", {
+        parent: "quiet",
+        status: "input",
+        createdAt: "2026-01-03T00:00:00.000Z",
+        updatedAt: "2026-01-03T00:00:00.000Z",
+      }),
+      thread("old-sibling", { parent: "quiet", status: "unread" }),
+      thread("broken", { status: "failed", updatedAt: "2026-01-04T00:00:00.000Z" }),
+      thread("waits", { status: "waiting", updatedAt: "2026-01-08T00:00:00.000Z" }),
+      thread("finished", { status: "unread", updatedAt: "2026-01-07T00:00:00.000Z" }),
+      thread("settled", { status: "settled", updatedAt: "2026-01-10T00:00:00.000Z" }),
+      thread("snoozed", { status: "snoozed", updatedAt: "2026-01-10T00:00:00.000Z" }),
+      thread("idle-new", { status: "idle", updatedAt: "2026-01-06T00:00:00.000Z" }),
+      thread("idle-old", { status: "stopped", updatedAt: "2026-01-05T00:00:00.000Z" }),
+    ];
+    const smart = forest(threads, { sort: "smart" });
+    expect(shape(threads, { sort: "smart" })).toEqual([
+      // A quiet parent rises with the child that needs you, and keeps its children under it.
+      "quiet",
+      "  asks:fork",
+      "  old-sibling:fork",
+      "broken",
+      "busy",
+      "waits",
+      "finished",
+      "idle-new",
+      "idle-old",
+      "snoozed",
+      "settled",
+    ]);
+    const quiet = smart.byKey.get(lineageKey(ENV, ThreadId.make("quiet")))!;
+    expect([quiet.status, quiet.subtreeStatus, quiet.latestAt]).toEqual([
+      "idle",
+      "input",
+      "2026-01-03T00:00:00.000Z",
+    ]);
+    // Recent: newest activity first, its subtree included; children in creation order.
+    expect(shape(threads).slice(0, 4)).toEqual(["settled", "snoozed", "busy", "waits"]);
+    expect(shape(threads)).toContain("  old-sibling:fork");
+  });
+});
+
+describe("lineageStatus", () => {
+  const now = "2026-01-10T00:00:00.000Z";
+  const visited = "2026-01-05T00:00:00.000Z";
+  const completed = (at: string) => ({
+    runId: "run-1",
+    status: "completed",
+    requestedAt: at,
+    startedAt: at,
+    completedAt: at,
+  });
+  const cases: ReadonlyArray<
+    readonly [string, Parameters<typeof makeThreadFixture>[0], LineageStatus]
+  > = [
+    ["a pending approval needs you", { hasPendingApprovals: true }, "approval"],
+    ["a question needs you", { hasPendingUserInput: true }, "input"],
+    ["a waiting guest message", { pendingGuestMessageCount: 1 }, "request"],
+    [
+      "a run that waits on another thread",
+      { runtime: { status: "running" } as never, blockedOnThreadWait: true },
+      "waiting",
+    ],
+    ["a running run", { runtime: { status: "running" } as never }, "running"],
+    [
+      "a usage limit",
+      { runtime: { status: "failed", lastErrorClass: "usage_limit" } as never },
+      "limited",
+    ],
+    [
+      "a finished run not seen since",
+      { runtime: null, latestRun: completed("2026-01-06T00:00:00.000Z") as never },
+      "unread",
+    ],
+    [
+      "a finished run already seen",
+      { runtime: null, latestRun: completed("2026-01-04T00:00:00.000Z") as never },
+      "idle",
+    ],
+    [
+      "a settled thread",
+      {
+        runtime: null,
+        latestRun: completed("2026-01-06T00:00:00.000Z") as never,
+        settledOverride: "settled",
+      },
+      "settled",
+    ],
+    ["a snoozed thread", { snoozedUntil: "2026-02-01T00:00:00.000Z" }, "snoozed"],
+    [
+      "a snoozed thread that asks again",
+      { snoozedUntil: "2026-02-01T00:00:00.000Z", hasPendingApprovals: true },
+      "approval",
+    ],
+    ["an archived thread", { archivedAt: "2026-01-02T00:00:00.000Z" }, "archived"],
+  ];
+  it.each(cases)("%s", (_name, overrides, expected) => {
+    expect(
+      lineageStatus({ ...makeThreadFixture(overrides), ...overrides } as never, {
+        now,
+        lastVisitedAt: visited,
+      }),
+    ).toBe(expected);
+  });
+});
+
+describe("lineageShowsHosts", () => {
+  it("shows hosts only when threads come from more than one environment", () => {
+    expect(lineageShowsHosts([])).toBe(false);
+    expect(lineageShowsHosts([thread("a"), thread("b")])).toBe(false);
+    expect(lineageShowsHosts([thread("a"), thread("b", { environmentId: OTHER_ENV })])).toBe(true);
   });
 });
 
 describe("flattenLineageForest", () => {
-  const forest = buildLineageForest({
-    threads: [
-      thread("root", { title: "Root" }),
-      thread("a", { parent: "root", title: "Alpha" }),
-      thread("a1", { parent: "a", title: "Needle here" }),
-      thread("b", { parent: "root", title: "Beta" }),
-    ],
-    links: [],
-    environmentId: ENV,
-    showArchived: false,
-  });
+  const tree = forest([
+    thread("root", { title: "Root" }),
+    thread("a", { parent: "root", title: "Alpha" }),
+    thread("a1", { parent: "a", title: "Needle here" }),
+    thread("b", { parent: "root", title: "Beta" }),
+    thread("far", { title: "On another host", environmentId: OTHER_ENV }),
+  ]);
+  const key = (id: string, environmentId = ENV) => lineageKey(environmentId, ThreadId.make(id));
 
   it("skips collapsed subtrees", () => {
-    const rows = flattenLineageForest(forest, new Set([ThreadId.make("a")]), "");
+    const rows = flattenLineageForest(tree, new Set([key("a")]), "");
     expect(rows.map((row) => [row.node.thread.id, row.expanded])).toEqual([
       ["root", true],
       ["a", false],
       ["b", false],
+      ["far", false],
     ]);
   });
 
-  it("filters by title and keeps the ancestors of matches", () => {
-    const rows = flattenLineageForest(forest, new Set([ThreadId.make("root")]), "needle");
+  it("filters by title or host and keeps the ancestors of matches", () => {
+    const rows = flattenLineageForest(tree, new Set([key("root")]), "needle");
     expect(rows.map((row) => row.node.thread.id)).toEqual(["root", "a", "a1"]);
+    const hostOf = (environmentId: EnvironmentId) =>
+      environmentId === OTHER_ENV ? "puffin" : "albatross";
+    expect(
+      flattenLineageForest(tree, new Set(), "puff", hostOf).map((row) => row.node.thread.id),
+    ).toEqual(["far"]);
   });
 });
 
 describe("lineageKeyAction", () => {
-  const forest = buildLineageForest({
-    threads: [thread("root"), thread("child", { parent: "root" }), thread("other")],
-    links: [],
-    environmentId: ENV,
-    showArchived: false,
-  });
-  const open = flattenLineageForest(forest, new Set(), "");
-  const closed = flattenLineageForest(forest, new Set([ThreadId.make("root")]), "");
-  const id = (value: string) => ThreadId.make(value);
+  const tree = forest([
+    thread("root", { updatedAt: "2026-01-02T00:00:00.000Z" }),
+    thread("child", { parent: "root" }),
+    thread("other"),
+  ]);
+  const open = flattenLineageForest(tree, new Set(), "");
+  const k = (id: string) => lineageKey(ENV, ThreadId.make(id));
+  const closed = flattenLineageForest(tree, new Set([k("root")]), "");
 
   it("moves, collapses to the parent, expands into children and opens", () => {
-    expect(lineageKeyAction(open, id("root"), "j")).toEqual({ type: "focus", threadId: "child" });
-    expect(lineageKeyAction(open, id("root"), "ArrowUp")).toEqual({
-      type: "focus",
-      threadId: "root",
-    });
-    expect(lineageKeyAction(open, id("child"), "h")).toEqual({ type: "focus", threadId: "root" });
-    expect(lineageKeyAction(open, id("root"), "ArrowLeft")).toEqual({
+    expect(lineageKeyAction(open, k("root"), "j")).toEqual({ type: "focus", key: k("child") });
+    expect(lineageKeyAction(open, k("root"), "ArrowUp")).toEqual({ type: "focus", key: k("root") });
+    expect(lineageKeyAction(open, k("child"), "h")).toEqual({ type: "focus", key: k("root") });
+    expect(lineageKeyAction(open, k("root"), "ArrowLeft")).toEqual({
       type: "collapse",
-      threadId: "root",
+      key: k("root"),
     });
-    expect(lineageKeyAction(closed, id("root"), "l")).toEqual({ type: "expand", threadId: "root" });
-    expect(lineageKeyAction(open, id("root"), "ArrowRight")).toEqual({
+    expect(lineageKeyAction(closed, k("root"), "l")).toEqual({ type: "expand", key: k("root") });
+    expect(lineageKeyAction(open, k("root"), "ArrowRight")).toEqual({
       type: "focus",
-      threadId: "child",
+      key: k("child"),
     });
-    expect(lineageKeyAction(open, id("other"), "Enter")).toEqual({
-      type: "open",
-      threadId: "other",
-    });
+    expect(lineageKeyAction(open, k("other"), "Enter")).toEqual({ type: "open", key: k("other") });
+  });
+});
+
+describe("re-parenting", () => {
+  const threads = [
+    thread("root", { updatedAt: "2026-01-03T00:00:00.000Z" }),
+    thread("sub", { parent: "root", relationship: "subagent" }),
+    thread("worker", { updatedAt: "2026-01-02T00:00:00.000Z" }),
+    thread("helper"),
+    thread("far", { environmentId: OTHER_ENV }),
+  ];
+  const links = new Map([[ENV, [link("helper", "worker", "launched")]]]);
+  const k = (id: string, environmentId = ENV) => lineageKey(environmentId, ThreadId.make(id));
+
+  it("moves fork links only, never into its own subtree or to another host", () => {
+    const tree = forest(threads, { links });
+    expect(lineageMoveRefusal(tree, k("sub"), k("worker"))).toBe("upstream");
+    expect(lineageMoveRefusal(tree, k("sub"), null)).toBe("upstream");
+    expect(lineageMoveRefusal(tree, k("worker"), k("worker"))).toBe("self");
+    expect(lineageMoveRefusal(tree, k("worker"), k("helper"))).toBe("cycle");
+    expect(lineageMoveRefusal(tree, k("worker"), k("far", OTHER_ENV))).toBe("other-host");
+    expect(lineageMoveRefusal(tree, k("worker"), null)).toBe("top-level");
+    expect(lineageMoveRefusal(tree, k("worker"), k("sub"))).toBeNull();
+    expect(lineageMoveRefusal(tree, k("helper"), null)).toBeNull();
+  });
+
+  it("shows an attach or detach before the server's list catches up", () => {
+    const attached = applyLineageLinkEdits(links, [
+      {
+        environmentId: ENV,
+        childThreadId: ThreadId.make("worker"),
+        link: link("worker", "sub", "attached"),
+      },
+      { environmentId: ENV, childThreadId: ThreadId.make("helper"), link: null },
+    ]);
+    expect(shape(threads, { links: attached })).toEqual([
+      "root",
+      "  sub:subagent",
+      "    worker:attached",
+      "helper",
+      "far",
+    ]);
   });
 });

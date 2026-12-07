@@ -85,6 +85,7 @@ import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
 import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
+import * as ForkThreadLinkToolkit from "../fork/ForkThreadLinkToolkit.ts"; // Fork-only
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import * as ProjectHandlers from "./toolkits/project/handlers.ts";
 import { AttachmentToolkit } from "./toolkits/attachment/tools.ts";
@@ -1682,6 +1683,8 @@ export const layerTools = Layer.mergeAll(
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
+  // Fork-only: t3_thread_attach and t3_thread_detach.
+  toolkitRegistration(ForkThreadLinkToolkit.ForkThreadLinkToolkit, ForkThreadLinkToolkit.layer),
 );
 
 const enabledWhenFallbackClient = {

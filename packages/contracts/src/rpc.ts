@@ -200,7 +200,15 @@ import {
   ReviewDiffPreviewResult,
 } from "./review.ts";
 import { KeybindingsConfigError } from "./keybindings.ts";
-import { FORK_THREAD_LINKS_LIST_METHOD, WsForkThreadLinksListRpc } from "./forkThreadLinks.ts"; // Fork-only
+// Fork-only
+import {
+  FORK_THREAD_LINKS_ATTACH_METHOD,
+  FORK_THREAD_LINKS_DETACH_METHOD,
+  FORK_THREAD_LINKS_LIST_METHOD,
+  WsForkThreadLinksAttachRpc,
+  WsForkThreadLinksDetachRpc,
+  WsForkThreadLinksListRpc,
+} from "./forkThreadLinks.ts";
 import { OrchestrationSearchThreadsError } from "./threadSearch.ts";
 import {
   ProviderMcpSignInCompleteInput,
@@ -789,6 +797,8 @@ export const WS_METHODS = {
   subscribeAuthAccess: "subscribeAuthAccess",
   subscribeResourceTelemetry: "subscribeResourceTelemetry",
   forkThreadLinksList: FORK_THREAD_LINKS_LIST_METHOD, // Fork-only
+  forkThreadLinksAttach: FORK_THREAD_LINKS_ATTACH_METHOD, // Fork-only
+  forkThreadLinksDetach: FORK_THREAD_LINKS_DETACH_METHOD, // Fork-only
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -2965,4 +2975,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
   WsForkThreadLinksListRpc, // Fork-only
+  WsForkThreadLinksAttachRpc, // Fork-only
+  WsForkThreadLinksDetachRpc, // Fork-only
 ).middleware(RpcScopeAuthorization);

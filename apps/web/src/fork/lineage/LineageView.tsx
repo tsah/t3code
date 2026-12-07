@@ -1,15 +1,26 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ForkThreadLink, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ForkThreadLink, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { T, useGT, useMessages } from "gt-react";
+import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import {
+  AlarmClockIcon,
+  ArchiveIcon,
+  CheckCheckIcon,
   ChevronRightIcon,
   CircleAlertIcon,
+  CircleCheckIcon,
   CircleDotIcon,
   CircleIcon,
   CircleStopIcon,
+  CloudOffIcon,
+  GaugeIcon,
+  HourglassIcon,
+  type LucideIcon,
   MessageCircleQuestionIcon,
+  ShieldAlertIcon,
+  UserRoundIcon,
 } from "lucide-react";
 import { type KeyboardEvent, useRef, useState } from "react";
 
@@ -19,59 +30,84 @@ import { Input } from "../../components/ui/input";
 import { Kbd } from "../../components/ui/kbd";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useQuietThreadShells } from "../../state/entities";
-import { usePrimaryEnvironmentId } from "../../state/environments";
-import { useEnvironmentQueryData } from "../../state/query";
+import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../../state/environments";
+import { formatEnvironmentQueryError } from "../../state/query";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams, resolveThreadRouteTarget } from "../../threadRoutes";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
-import { forkThreadLinksList } from "./forkThreadLinksState";
+import { useUiStateStore } from "../../uiStateStore";
 import {
+  forkThreadLinkAttach,
+  forkThreadLinkDetach,
+  forkThreadLinksByEnvironment,
+  forkThreadLinksList,
+} from "./forkThreadLinksState";
+import {
+  applyLineageLinkEdits,
   buildLineageForest,
   flattenLineageForest,
   type LineageLinkKind,
+  lineageKey,
   lineageKeyAction,
+  type LineageLinkEdit,
+  type LineageMoveRefusal,
+  lineageMoveRefusal,
   type LineageRow,
+  lineageShowsHosts,
+  type LineageSort,
   type LineageStatus,
   lineageStatus,
+  lineageStatusRank,
+  lineageWaitReason,
 } from "./lineageTree";
 import { useLineageViewStore } from "./lineageViewStore";
 
-const NO_LINKS: ReadonlyArray<ForkThreadLink> = [];
-const NO_COLLAPSED: ReadonlySet<ThreadId> = new Set();
+const NO_COLLAPSED: ReadonlySet<string> = new Set();
+const NO_VISITS: Readonly<Record<string, string>> = {};
 
-const rowDomId = (threadId: ThreadId) => `fork-lineage-row-${threadId}`;
+const rowDomId = (key: string) => `fork-lineage-row-${key}`;
 
 const scrollIntoView = (element: HTMLElement | null) => {
   element?.scrollIntoView({ block: "nearest" });
 };
 
-const STATUS_ICON = {
-  running: { Icon: CircleDotIcon, className: "text-info-foreground" },
-  input: { Icon: MessageCircleQuestionIcon, className: "text-indigo-600 dark:text-indigo-300" },
-  idle: { Icon: CircleIcon, className: "text-muted-foreground" },
-  error: { Icon: CircleAlertIcon, className: "text-error-foreground" },
-  stopped: { Icon: CircleStopIcon, className: "text-muted-foreground" },
-} satisfies Record<LineageStatus, unknown>;
+/** Colour carries urgency; quiet states share the muted tone so the loud ones stand out. */
+const STATUS_LOOK = {
+  approval: { Icon: ShieldAlertIcon, className: "text-warning-foreground", tone: "loud" },
+  input: { Icon: MessageCircleQuestionIcon, className: "text-warning-foreground", tone: "loud" },
+  request: { Icon: UserRoundIcon, className: "text-guest-foreground", tone: "loud" },
+  failed: { Icon: CircleAlertIcon, className: "text-error-foreground", tone: "loud" },
+  limited: { Icon: GaugeIcon, className: "text-error-foreground", tone: "loud" },
+  running: { Icon: CircleDotIcon, className: "text-info-foreground", tone: "normal" },
+  waiting: { Icon: HourglassIcon, className: "text-info-foreground/70", tone: "normal" },
+  unread: { Icon: CircleCheckIcon, className: "text-success-foreground", tone: "loud" },
+  idle: { Icon: CircleIcon, className: "text-muted-foreground", tone: "normal" },
+  stopped: { Icon: CircleStopIcon, className: "text-muted-foreground", tone: "normal" },
+  offline: { Icon: CloudOffIcon, className: "text-muted-foreground", tone: "quiet" },
+  snoozed: { Icon: AlarmClockIcon, className: "text-muted-foreground", tone: "quiet" },
+  settled: { Icon: CheckCheckIcon, className: "text-muted-foreground", tone: "quiet" },
+  archived: { Icon: ArchiveIcon, className: "text-muted-foreground", tone: "quiet" },
+} satisfies Record<
+  LineageStatus,
+  { Icon: LucideIcon; className: string; tone: "loud" | "normal" | "quiet" }
+>;
 
-/** Fork-only: every thread of one environment as a tree of who started whom. */
+type LineageThreadShell = EnvironmentThreadShell;
+
+/** Fork-only: every thread the client holds, from every environment, as a tree of who started whom. */
 export function LineageView() {
   const close = () => useLineageViewStore.getState().setOpen(false);
   const navigate = useNavigate();
   const routeTarget = resolveThreadRouteTarget(useParams({ strict: false }));
   const currentRef = routeTarget?.kind === "server" ? routeTarget.threadRef : null;
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const environmentId = currentRef?.environmentId ?? primaryEnvironmentId;
 
-  const openThread = (threadId: ThreadId) => {
-    if (environmentId === null) return;
+  const openThread = (ref: ScopedThreadRef) => {
     close();
-    void navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId)),
-    });
+    void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
   };
 
-  if (environmentId === null) return null;
   return (
     <Dialog
       open
@@ -80,8 +116,9 @@ export function LineageView() {
       }}
     >
       <LineageTree
-        environmentId={environmentId}
-        initialFocusId={currentRef?.threadId ?? null}
+        initialFocusKey={
+          currentRef === null ? null : lineageKey(currentRef.environmentId, currentRef.threadId)
+        }
         onOpenThread={openThread}
       />
     </Dialog>
@@ -89,56 +126,217 @@ export function LineageView() {
 }
 
 function LineageTree(props: {
-  readonly environmentId: EnvironmentId;
-  readonly initialFocusId: ThreadId | null;
-  readonly onOpenThread: (threadId: ThreadId) => void;
+  readonly initialFocusKey: string | null;
+  readonly onOpenThread: (ref: ScopedThreadRef) => void;
 }) {
   const shells = useQuietThreadShells();
-  const links = useEnvironmentQueryData(
-    forkThreadLinksList({ environmentId: props.environmentId, input: {} }),
-  )?.links;
+  const identities = useEnvironmentIdentities();
+  const connected = useConnectedEnvironmentIds();
+  const links = useAtomValue(forkThreadLinksByEnvironment(connected.join("\n")));
+  const hostLabels = new Map(
+    identities.map((identity) => [identity.environmentId, identity.label] as const),
+  );
+  const resolve = useMessages();
+  const attach = useAtomCommand(forkThreadLinkAttach, { reportFailure: false });
+  const detach = useAtomCommand(forkThreadLinkDetach, { reportFailure: false });
+  const reparent = async (input: LineageReparentInput): Promise<LineageReparentResult> => {
+    const result =
+      input.parentThreadId === null
+        ? await detach({
+            environmentId: input.environmentId,
+            input: { childThreadId: input.childThreadId },
+          })
+        : await attach({
+            environmentId: input.environmentId,
+            input: { childThreadId: input.childThreadId, parentThreadId: input.parentThreadId },
+          });
+    appAtomRegistry.refresh(forkThreadLinksList({ environmentId: input.environmentId, input: {} }));
+    return result._tag === "Success"
+      ? { ok: true }
+      : { ok: false, message: formatEnvironmentQueryError(result.cause, resolve) };
+  };
   return (
     <LineageTreePanel
       {...props}
-      threads={shells.filter((shell) => shell.environmentId === props.environmentId)}
-      links={links ?? NO_LINKS}
+      threads={shells}
+      links={links}
+      hostLabels={hostLabels}
+      onReparent={reparent}
     />
   );
 }
 
-/** The tree itself, fed one environment's threads and fork links. */
-export function LineageTreePanel(props: {
+export interface LineageReparentInput {
   readonly environmentId: EnvironmentId;
-  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
-  readonly links: ReadonlyArray<ForkThreadLink>;
-  readonly initialFocusId: ThreadId | null;
-  readonly onOpenThread: (threadId: ThreadId) => void;
+  readonly childThreadId: ThreadId;
+  /** Null detaches the thread to top level. */
+  readonly parentThreadId: ThreadId | null;
+}
+
+export type LineageReparentResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly message: string };
+
+/** The tree itself, fed the threads of every environment, their fork links and host names. */
+export function LineageTreePanel(props: {
+  readonly threads: ReadonlyArray<LineageThreadShell>;
+  readonly links: ReadonlyMap<EnvironmentId, ReadonlyArray<ForkThreadLink>>;
+  readonly hostLabels: ReadonlyMap<EnvironmentId, string>;
+  readonly initialFocusKey: string | null;
+  readonly onOpenThread: (ref: ScopedThreadRef) => void;
+  readonly onReparent: (input: LineageReparentInput) => Promise<LineageReparentResult>;
 }) {
   const gt = useGT();
   const treeRef = useRef<HTMLDivElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
+  const nowMinute = useNowMinute();
+  const localVisits = useUiStateStore((state) => state.threadLastVisitedAtById) ?? NO_VISITS;
   const [showArchived, setShowArchived] = useState(false);
+  const [sort, setSort] = useState<LineageSort>("smart");
   const [collapsed, setCollapsed] = useState(NO_COLLAPSED);
   const [filter, setFilter] = useState("");
   const [filterOpen, setFilterOpen] = useState(false);
-  const [focusedId, setFocusedId] = useState(props.initialFocusId);
+  // Focus follows the thread, not the position, so a live reorder never moves the cursor.
+  const [focusedKey, setFocusedKey] = useState(props.initialFocusKey);
+  // The thread `m` picked up, waiting for its new parent.
+  const [movingKey, setMovingKey] = useState<string | null>(null);
+  // The thread one `x` asked to detach; a second `x` on it confirms.
+  const [detachKey, setDetachKey] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  // Changes shown at once, before the server's list catches up.
+  const [edits, setEdits] = useState<ReadonlyArray<LineageLinkEdit>>([]);
 
+  const now = `${nowMinute}Z`;
+  const hostOf = (environmentId: EnvironmentId) => props.hostLabels.get(environmentId);
+  const showHosts = lineageShowsHosts(props.threads);
   const forest = buildLineageForest({
     threads: props.threads,
-    links: props.links,
-    environmentId: props.environmentId,
+    links: applyLineageLinkEdits(props.links, edits),
     showArchived,
+    sort,
+    statusOf: (thread) => {
+      const key = lineageKey(thread.environmentId, thread.id);
+      // Server visits win; a server that predates them leaves the local watermark.
+      const lastVisitedAt =
+        thread.lastVisitedAt === undefined ? localVisits[key] : thread.lastVisitedAt;
+      return lineageStatus(thread, { now, lastVisitedAt });
+    },
   });
-  const rows = flattenLineageForest(forest, collapsed, filter);
-  const focused = rows.some((row) => row.node.thread.id === focusedId)
-    ? focusedId
-    : (rows[0]?.node.thread.id ?? null);
+  const rows = flattenLineageForest(forest, collapsed, filter, hostOf);
+  const focused = rows.some((row) => row.node.key === focusedKey)
+    ? focusedKey
+    : (rows[0]?.node.key ?? null);
+  let needYou = 0;
+  let running = 0;
+  for (const node of forest.byKey.values()) {
+    if (lineageStatusRank(node.status) === 0) needYou += 1;
+    else if (node.status === "running") running += 1;
+  }
 
-  const setExpanded = (threadId: ThreadId, expanded: boolean) => {
+  const titleOf = (key: string) => forest.byKey.get(key)?.thread.title ?? "";
+  const movingTitle = movingKey === null ? null : titleOf(movingKey);
+
+  const refusalText = (refusal: LineageMoveRefusal, childKey: string): string => {
+    const title = titleOf(childKey);
+    switch (refusal) {
+      case "upstream":
+        return gt`“${{ title }}” is a subagent, fork or delegated thread. That parent decides what stopping a thread stops, so it cannot change here.`;
+      case "self":
+        return gt`A thread cannot be its own parent.`;
+      case "cycle":
+        return gt`That thread is under “${{ title }}”, so it cannot become its parent.`;
+      case "other-host":
+        return gt`A thread can only move under a thread on its own host.`;
+      case "top-level":
+        return gt`“${{ title }}” is already top level.`;
+    }
+  };
+
+  const reparent = (childKey: string, targetKey: string | null) => {
+    const child = forest.byKey.get(childKey)?.thread;
+    const parent = targetKey === null ? null : forest.byKey.get(targetKey)?.thread;
+    if (child === undefined || parent === undefined) return;
+    const edit: LineageLinkEdit = {
+      environmentId: child.environmentId,
+      childThreadId: child.id,
+      link:
+        parent === null
+          ? null
+          : {
+              childThreadId: child.id,
+              parentThreadId: parent.id,
+              kind: "attached",
+              createdAt: now,
+            },
+    };
+    setEdits((current) => [...current, edit]);
+    setMovingKey(null);
+    setDetachKey(null);
+    setNotice(null);
+    setFocusedKey(childKey);
+    if (targetKey !== null) setExpanded(targetKey, true);
+    void props
+      .onReparent({
+        environmentId: child.environmentId,
+        childThreadId: child.id,
+        parentThreadId: parent?.id ?? null,
+      })
+      .then((result) => {
+        if (result.ok) return;
+        setEdits((current) => current.filter((candidate) => candidate !== edit));
+        setNotice(gt`Could not move “${{ title: child.title }}”: ${{ message: result.message }}`);
+      });
+  };
+
+  /** `m`, `p`, `-` and `x`: move and detach. True when the key was one of them. */
+  const runEditKey = (key: string): boolean => {
+    if (focused === null) return false;
+    if (key === "x") {
+      setMovingKey(null);
+      const refusal = lineageMoveRefusal(forest, focused, null);
+      if (refusal !== null) {
+        setDetachKey(null);
+        setNotice(refusalText(refusal, focused));
+      } else if (detachKey === focused) {
+        reparent(focused, null);
+      } else {
+        setDetachKey(focused);
+        setNotice(gt`Press x again to make “${{ title: titleOf(focused) }}” top level.`);
+      }
+      return true;
+    }
+    setDetachKey(null);
+    if (key === "m") {
+      const refusal = lineageMoveRefusal(forest, focused, null);
+      if (movingKey === focused) setMovingKey(null);
+      else if (refusal === "upstream") setNotice(refusalText(refusal, focused));
+      else {
+        setMovingKey(focused);
+        setNotice(null);
+      }
+      return true;
+    }
+    if (movingKey === null) return false;
+    if (key === "p" || key === "Enter" || key === "-") {
+      const target = key === "-" ? null : focused;
+      const refusal = lineageMoveRefusal(forest, movingKey, target);
+      if (refusal === null) reparent(movingKey, target);
+      else setNotice(refusalText(refusal, movingKey));
+      return true;
+    }
+    return false;
+  };
+
+  const openKey = (key: string) => {
+    const thread = forest.byKey.get(key)?.thread;
+    if (thread !== undefined) props.onOpenThread(scopeThreadRef(thread.environmentId, thread.id));
+  };
+
+  const setExpanded = (key: string, expanded: boolean) => {
     setCollapsed((current) => {
       const next = new Set(current);
-      if (expanded) next.delete(threadId);
-      else next.add(threadId);
+      if (expanded) next.delete(key);
+      else next.add(key);
       return next;
     });
   };
@@ -148,15 +346,33 @@ export function LineageTreePanel(props: {
     if (action.type === "none") return false;
     event.preventDefault();
     event.stopPropagation();
-    if (action.type === "focus") setFocusedId(action.threadId);
-    else if (action.type === "collapse") setExpanded(action.threadId, false);
-    else if (action.type === "expand") setExpanded(action.threadId, true);
-    else props.onOpenThread(action.threadId);
+    if (action.type === "focus") setFocusedKey(action.key);
+    else if (action.type === "collapse") setExpanded(action.key, false);
+    else if (action.type === "expand") setExpanded(action.key, true);
+    else openKey(action.key);
     return true;
   };
 
   const onTreeKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key === "Escape" && (movingKey !== null || detachKey !== null || notice !== null)) {
+      // Esc drops the move or the notice first; the next one closes the view.
+      event.preventDefault();
+      event.stopPropagation();
+      setMovingKey(null);
+      setDetachKey(null);
+      setNotice(null);
+      return;
+    }
+    if (runEditKey(event.key)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (detachKey !== null || notice !== null) {
+      setDetachKey(null);
+      setNotice(null);
+    }
     if (event.key === "/") {
       event.preventDefault();
       setFilterOpen(true);
@@ -166,6 +382,11 @@ export function LineageTreePanel(props: {
     if (event.key === "a") {
       event.preventDefault();
       setShowArchived((current) => !current);
+      return;
+    }
+    if (event.key === "s") {
+      event.preventDefault();
+      setSort((current) => (current === "smart" ? "recent" : "smart"));
       return;
     }
     runTreeKey(event, event.key);
@@ -188,15 +409,46 @@ export function LineageTreePanel(props: {
   return (
     <DialogPopup className="h-[90dvh] max-w-6xl" bottomStickOnMobile={false} initialFocus={treeRef}>
       <DialogHeader>
-        <DialogTitle>
-          <T>Thread lineage</T>
-        </DialogTitle>
-        <LineageKeyHints showArchived={showArchived} />
+        <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+          <DialogTitle>
+            <T>Thread lineage</T>
+          </DialogTitle>
+          <span className="text-muted-foreground text-xs">
+            {needYou > 0 ? (
+              <span className="font-medium text-warning-foreground">
+                {gt`${plural(
+                  { count: needYou },
+                  {
+                    one: part`${{ count: String(needYou) }} needs you`,
+                    other: part`${{ count: String(needYou) }} need you`,
+                  },
+                )}`}
+              </span>
+            ) : null}
+            {needYou > 0 && running > 0 ? " · " : null}
+            {running > 0 ? gt`${{ count: String(running) }} running` : null}
+          </span>
+        </div>
+        <LineageKeyHints showArchived={showArchived} sort={sort} moving={movingKey !== null} />
+        {notice !== null || movingTitle !== null ? (
+          <p role="status" className="text-sm">
+            {notice ?? (
+              <T>
+                Moving{" "}
+                <strong>
+                  “<Var>{movingTitle}</Var>”
+                </strong>
+                : go to its new parent and press p or Enter, or press - to make it top level. Esc
+                cancels.
+              </T>
+            )}
+          </p>
+        ) : null}
         <Input
           ref={filterRef}
           className={filterOpen || filter !== "" ? undefined : "sr-only"}
-          aria-label={gt`Filter threads by title`}
-          placeholder={gt`Filter by title`}
+          aria-label={gt`Filter threads by title or host`}
+          placeholder={gt`Filter by title or host`}
           value={filter}
           onChange={(event) => setFilter(event.target.value)}
           onKeyDown={onFilterKeyDown}
@@ -214,15 +466,18 @@ export function LineageTreePanel(props: {
       >
         {rows.length === 0 ? (
           <p className="px-3 py-6 text-center text-muted-foreground text-sm">
-            {filter === "" ? <T>No threads in this environment.</T> : <T>No thread matches.</T>}
+            {filter === "" ? <T>No threads.</T> : <T>No thread matches.</T>}
           </p>
         ) : (
           rows.map((row) => (
             <LineageTreeRow
-              key={row.node.thread.id}
+              key={row.node.key}
               row={row}
-              focused={row.node.thread.id === focused}
-              onOpen={props.onOpenThread}
+              host={showHosts ? (hostOf(row.node.thread.environmentId) ?? "") : null}
+              focused={row.node.key === focused}
+              moving={row.node.key === movingKey}
+              detaching={row.node.key === detachKey}
+              onOpen={openKey}
               onToggle={setExpanded}
             />
           ))
@@ -232,13 +487,39 @@ export function LineageTreePanel(props: {
   );
 }
 
-function LineageKeyHints(props: { readonly showArchived: boolean }) {
+function LineageKeyHints(props: {
+  readonly showArchived: boolean;
+  readonly sort: LineageSort;
+  readonly moving: boolean;
+}) {
   const gt = useGT();
   const hints: ReadonlyArray<readonly [string, string]> = [
     ["j / k", gt({ context: "keyboard hint: move the selection" })`Move`],
     ["h / l", gt({ context: "keyboard hint: collapse or expand a tree row" })`Collapse / expand`],
     ["Enter", gt({ context: "keyboard hint: open the selected thread" })`Open`],
     ["/", gt({ context: "keyboard hint" })`Filter`],
+    props.moving
+      ? [
+          "p / -",
+          gt({
+            context: "keyboard hint: attach the moved thread here, or to top level",
+          })`Attach here / top level`,
+        ]
+      : [
+          "m",
+          gt({
+            context: "keyboard hint: pick up the selected thread to give it a new parent",
+          })`Move`,
+        ],
+    ["x", gt({ context: "keyboard hint: make the selected thread top level" })`Detach`],
+    [
+      "s",
+      props.sort === "smart"
+        ? gt({ context: "keyboard hint: order threads by last activity" })`Sort by recent`
+        : gt({
+            context: "keyboard hint: order threads by what needs attention",
+          })`Sort by attention`,
+    ],
     [
       "a",
       props.showArchived
@@ -260,38 +541,57 @@ function LineageKeyHints(props: { readonly showArchived: boolean }) {
 }
 
 function LineageTreeRow(props: {
-  readonly row: LineageRow<EnvironmentThreadShell>;
+  readonly row: LineageRow<LineageThreadShell>;
+  /** The host's name, or null when every thread shares one host. */
+  readonly host: string | null;
   readonly focused: boolean;
-  readonly onOpen: (threadId: ThreadId) => void;
-  readonly onToggle: (threadId: ThreadId, expanded: boolean) => void;
+  /** Picked up with `m`, waiting for a new parent. */
+  readonly moving: boolean;
+  /** Asked to detach; a second `x` confirms. */
+  readonly detaching: boolean;
+  readonly onOpen: (key: string) => void;
+  readonly onToggle: (key: string, expanded: boolean) => void;
 }) {
   const gt = useGT();
   const resolve = useMessages();
   const nowMinute = useNowMinute();
   const { node, depth, expanded } = props.row;
   const thread = node.thread;
-  const status = lineageStatus(thread);
-  const { Icon, className: statusClassName } = STATUS_ICON[status];
-  const statusLabel = lineageStatusLabel(status, gt);
+  const look = STATUS_LOOK[node.status];
+  const statusLabel = lineageStatusLabel(node.status, thread, gt);
   const instanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
   const updated = formatRelativeTimeLabel(thread.updatedAt, Date.parse(`${nowMinute}Z`), resolve);
   const hasChildren = node.children.length > 0;
+  // A folded lineage says when something under it is more pressing than its root.
+  const below =
+    hasChildren &&
+    !expanded &&
+    lineageStatusRank(node.subtreeStatus) < lineageStatusRank(node.status)
+      ? node.subtreeStatus
+      : null;
+  const belowLook = below === null ? null : STATUS_LOOK[below];
+  const belowLabel =
+    below === null ? null : gt`Below: ${{ status: lineageStatusLabel(below, null, gt) }}`;
 
   return (
     <div
-      id={rowDomId(thread.id)}
+      id={rowDomId(node.key)}
       ref={props.focused ? scrollIntoView : undefined}
       role="treeitem"
       aria-level={depth + 1}
       aria-expanded={hasChildren ? expanded : undefined}
       aria-selected={props.focused}
       data-focused={props.focused || undefined}
+      data-status={node.status}
+      data-moving={props.moving || undefined}
       className={cn(
         "flex h-8 cursor-pointer items-center gap-2 rounded-md pe-2 text-sm",
         props.focused ? "bg-accent text-accent-foreground" : "hover:bg-accent/50",
+        props.moving && "outline-1 outline-primary outline-dashed -outline-offset-1",
+        props.detaching && "outline-1 outline-destructive outline-dashed -outline-offset-1",
       )}
       style={{ paddingInlineStart: `${depth * 1.25 + 0.25}rem` }}
-      onClick={() => props.onOpen(thread.id)}
+      onClick={() => props.onOpen(node.key)}
     >
       {hasChildren ? (
         <button
@@ -301,7 +601,7 @@ function LineageTreeRow(props: {
           className="flex size-5 shrink-0 items-center justify-center text-muted-foreground"
           onClick={(event) => {
             event.stopPropagation();
-            props.onToggle(thread.id, !expanded);
+            props.onToggle(node.key, !expanded);
           }}
         >
           <ChevronRightIcon className={cn("size-3.5", expanded && "rotate-90")} />
@@ -309,23 +609,45 @@ function LineageTreeRow(props: {
       ) : (
         <span className="size-5 shrink-0" />
       )}
-      <Icon
-        role="img"
-        aria-label={statusLabel}
-        className={cn("size-3.5 shrink-0", statusClassName)}
-      />
+      <look.Icon aria-hidden className={cn("size-4 shrink-0", look.className)} />
+      <span
+        className={cn(
+          "w-32 shrink-0 truncate text-xs",
+          look.tone === "loud" ? cn("font-medium", look.className) : "text-muted-foreground",
+        )}
+      >
+        {statusLabel}
+      </span>
       {node.kind === null ? null : (
         <Badge variant="secondary" size="sm">
           {lineageKindLabel(node.kind, gt)}
         </Badge>
       )}
-      <span className="min-w-0 flex-1 truncate">{thread.title}</span>
-      {thread.archivedAt === null ? null : (
-        <Badge variant="outline" size="sm">
-          {gt({ context: "thread state" })`Archived`}
+      {props.moving ? (
+        <Badge variant="default" size="sm">
+          {gt({ context: "a thread picked up to get a new parent" })`Moving`}
         </Badge>
+      ) : null}
+      <span
+        className={cn(
+          "min-w-0 flex-1 truncate",
+          look.tone === "loud" && "font-medium",
+          look.tone === "quiet" && "text-muted-foreground",
+        )}
+      >
+        {thread.title}
+      </span>
+      {belowLook === null ? null : (
+        <belowLook.Icon
+          role="img"
+          aria-label={belowLabel ?? undefined}
+          className={cn("size-3.5 shrink-0", belowLook.className)}
+        />
       )}
-      <span className="max-w-64 shrink-0 truncate text-muted-foreground text-xs">
+      {props.host === null ? null : (
+        <span className="w-24 shrink-0 truncate text-muted-foreground text-xs">{props.host}</span>
+      )}
+      <span className="max-w-56 shrink-0 truncate text-muted-foreground text-xs">
         {instanceId} · {thread.modelSelection.model}
       </span>
       <span className="w-16 shrink-0 text-end text-muted-foreground text-xs tabular-nums">
@@ -335,19 +657,50 @@ function LineageTreeRow(props: {
   );
 }
 
-function lineageStatusLabel(status: LineageStatus, gt: ReturnType<typeof useGT>): string {
+function lineageStatusLabel(
+  status: LineageStatus,
+  thread: LineageThreadShell | null,
+  gt: ReturnType<typeof useGT>,
+): string {
   switch (status) {
+    case "approval":
+      return gt({ context: "thread status" })`Needs approval`;
+    case "input":
+      return gt({ context: "thread status" })`Needs input`;
+    case "request":
+      return gt({ context: "thread status: a guest asks the owner" })`Guest request`;
+    case "failed":
+      return gt({ context: "thread status" })`Failed`;
+    case "limited":
+      return gt({ context: "thread status: stopped by a provider usage limit" })`Usage limit`;
     case "running":
       return gt({ context: "thread status" })`Running`;
-    case "input":
-      return gt({ context: "thread status" })`Waiting for input`;
+    case "waiting":
+      switch (thread === null ? "background" : lineageWaitReason(thread)) {
+        case "thread":
+          return gt({ context: "thread status" })`Waiting on thread`;
+        case "subagents":
+          return gt({ context: "thread status" })`Waiting on subagents`;
+        case "background":
+          return gt({ context: "thread status" })`Background work`;
+      }
+      break;
+    case "unread":
+      return gt({ context: "thread status: finished, not yet read" })`Finished`;
     case "idle":
       return gt({ context: "thread status" })`Idle`;
-    case "error":
-      return gt({ context: "thread status" })`Error`;
     case "stopped":
       return gt({ context: "thread status" })`Stopped`;
+    case "offline":
+      return gt({ context: "thread status: its host is not connected" })`Host offline`;
+    case "snoozed":
+      return gt({ context: "thread status" })`Snoozed`;
+    case "settled":
+      return gt({ context: "thread status" })`Settled`;
+    case "archived":
+      return gt({ context: "thread state" })`Archived`;
   }
+  return gt({ context: "thread status" })`Waiting`;
 }
 
 function lineageKindLabel(kind: LineageLinkKind, gt: ReturnType<typeof useGT>): string {
@@ -362,5 +715,7 @@ function lineageKindLabel(kind: LineageLinkKind, gt: ReturnType<typeof useGT>): 
       return gt({ context: "how a thread came from its parent" })`launched`;
     case "successor":
       return gt({ context: "how a thread came from its parent" })`successor`;
+    case "attached":
+      return gt({ context: "how a thread came from its parent: placed there by hand" })`attached`;
   }
 }
