@@ -269,6 +269,7 @@ import {
 } from "./CommandPaletteThreadItems";
 import { useCommandPaletteSettingsItems } from "./CommandPaletteSettingsItems";
 import { useCommandPaletteThemeItems } from "./CommandPaletteThemeItems";
+import { lineagePaletteItem } from "../fork/lineage/lineagePaletteItem"; // Fork-only
 import {
   PORT_FORWARD_GROUP_PREFIX,
   useCommandPalettePortForwardItem,
@@ -1946,6 +1947,7 @@ function OpenCommandPaletteDialog(props: {
       await navigate({ to: "/usage" });
     },
   });
+  actionItems.push(lineagePaletteItem(gt)); // Fork-only
 
   for (const direction of [1, -1] as const) {
     const title =

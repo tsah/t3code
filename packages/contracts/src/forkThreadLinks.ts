@@ -1,5 +1,7 @@
 import * as Schema from "effect/Schema";
+import * as Rpc from "effect/rpc/Rpc";
 
+import { EnvironmentAuthorizationError } from "./auth.ts";
 import { IsoDateTime, ThreadId } from "./baseSchemas.ts";
 
 /**
@@ -23,3 +25,12 @@ export const ForkThreadLink = Schema.Struct({
   createdAt: IsoDateTime,
 });
 export type ForkThreadLink = typeof ForkThreadLink.Type;
+
+export const FORK_THREAD_LINKS_LIST_METHOD = "fork.threadLinks.list";
+
+/** Every fork thread link in the environment, for clients drawing the thread tree. */
+export const WsForkThreadLinksListRpc = Rpc.make(FORK_THREAD_LINKS_LIST_METHOD, {
+  payload: Schema.Struct({}),
+  success: Schema.Struct({ links: Schema.Array(ForkThreadLink) }),
+  error: EnvironmentAuthorizationError,
+});

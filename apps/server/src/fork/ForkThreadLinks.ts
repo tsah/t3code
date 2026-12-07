@@ -139,3 +139,11 @@ export const parentsOfIfAvailable = (childThreadIds: ReadonlyArray<ThreadId>) =>
         : Effect.succeed<ReadonlyMap<ThreadId, ForkLaunchParent>>(new Map()),
     ),
   );
+
+/** Body of the `fork.threadLinks.list` RPC. */
+export const listForRpc = Effect.serviceOption(ForkThreadLinks).pipe(
+  Effect.flatMap((links) =>
+    links._tag === "Some" ? links.value.list.pipe(Effect.orDie) : Effect.succeed([]),
+  ),
+  Effect.map((links) => ({ links })),
+);
