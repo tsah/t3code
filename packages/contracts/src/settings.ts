@@ -27,6 +27,7 @@ import {
 } from "./baseSchemas.ts";
 import { canonicalJsonDigest } from "./canonicalDigest.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
+import { ForkUsageTakeoverSettings } from "./forkUsageTakeover.ts"; // Fork-only
 import { UsageModelFilter } from "./usage.ts";
 import { SecretProviderId, SecretProviderSlug } from "./secretReference.ts";
 import { containsSecretReference, SettingsSecretValue } from "./settingsSecretValue.ts";
@@ -1709,6 +1710,7 @@ export const ServerSettings = Schema.Struct({
   mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Skill names hidden from every agent on this environment. */
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  forkUsageTakeover: Schema.optionalKey(ForkUsageTakeoverSettings), // Fork-only
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -2350,6 +2352,7 @@ export const ServerSettingsPatch = Schema.Struct({
    */
   mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.NullOr(McpServerConfig))),
   disabledSkills: Schema.optionalKey(DisabledSkills),
+  forkUsageTakeover: Schema.optionalKey(ForkUsageTakeoverSettings), // Fork-only
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 
