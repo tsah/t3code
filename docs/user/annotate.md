@@ -10,6 +10,8 @@ Open it with `mod+y` (**Thread: Annotate Replies** in **Settings → Keybindings
 | `w` / `b`                | Next / previous word                                        |
 | `0` / `^` / `$`          | Line start / first non-blank / line end                     |
 | `g` / `G`                | Top / last line                                             |
+| `PageDown` / `PageUp`    | Down / up a page, keeping the cursor's place on screen      |
+| `Ctrl+d` / `Ctrl+u`      | Down / up half a page                                       |
 | `v` / `V`                | Select characters / whole lines (press again to stop)       |
 | `a` or `Enter`           | Annotate the selection; type a note, `Enter` saves          |
 | `n` / `N`                | Next / previous annotation in this reply                    |

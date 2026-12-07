@@ -35,6 +35,7 @@ import {
 import {
   assistantRowsOnScreen,
   clearAnnotateHighlights,
+  offsetAtPoint,
   offsetForCaret,
   offsetsForRange,
   paintAnnotateHighlights,
@@ -71,6 +72,16 @@ const MOTION_KEYS: Readonly<Record<string, Motion>> = {
   g: "top",
   G: "bottom",
 };
+
+/** How far a paging key scrolls, in views: PageDown/Up a whole one, ctrl+d/u half of one. */
+function pageKeyFraction(event: React.KeyboardEvent): number | null {
+  if (event.altKey || event.metaKey || event.shiftKey) return null;
+  if (!event.ctrlKey && event.key === "PageDown") return 1;
+  if (!event.ctrlKey && event.key === "PageUp") return -1;
+  if (event.ctrlKey && event.key === "d") return 0.5;
+  if (event.ctrlKey && event.key === "u") return -0.5;
+  return null;
+}
 
 interface Reply {
   readonly messageId: MessageId;
@@ -223,6 +234,39 @@ function AnnotateMode({
   }, [annotations, cursor, replyMessageId, source, visual]);
 
   const readText = () => (source ? readAnnotateText(source).text : "");
+
+  /**
+   * Scrolls by `fraction` of the view (negative is up) and keeps the cursor at the same place on
+   * screen, as vim's ctrl-d and ctrl-f do; at either end the cursor moves the rest of the way.
+   */
+  const movePage = (fraction: number) => {
+    const scroller = scrollerRef.current;
+    if (!source || !scroller) return;
+    const before = readAnnotateText(source);
+    const position = clampCursor(before.text, cursor);
+    const cursorRect = rangeForOffsets(
+      source,
+      before,
+      position,
+      position + 1,
+    )?.getBoundingClientRect();
+    const bounds = scroller.getBoundingClientRect();
+    const delta = Math.round(bounds.height * fraction);
+    const scrolledFrom = scroller.scrollTop;
+    scroller.scrollTop += delta;
+    const leftover = delta - (scroller.scrollTop - scrolledFrom);
+    const sourceRect = source.getBoundingClientRect();
+    const x = cursorRect ? cursorRect.left + 1 : sourceRect.left + 1;
+    const y = (cursorRect ? cursorRect.top + cursorRect.height / 2 : bounds.top + 16) + leftover;
+    const stream = readAnnotateText(source);
+    const target =
+      y > sourceRect.bottom
+        ? applyMotion(stream.text, position, "bottom")
+        : y < sourceRect.top
+          ? applyMotion(stream.text, position, "top")
+          : offsetAtPoint(stream, x, Math.min(Math.max(y, bounds.top + 4), bounds.bottom - 4));
+    if (target !== null) setCursor(clampCursor(stream.text, target));
+  };
   const focusSurface = () => rootRef.current?.focus({ preventScroll: true });
 
   const showReply = (index: number, position = 0) => {
@@ -324,6 +368,12 @@ function AnnotateMode({
     if (event.key === "Enter" && mod) {
       consume();
       finish(!event.shiftKey);
+      return;
+    }
+    const page = pageKeyFraction(event);
+    if (page !== null) {
+      consume();
+      movePage(page);
       return;
     }
     if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -454,6 +504,7 @@ function AnnotateMode({
     ["w b", gt`word`],
     ["0 $", gt`line start/end`],
     ["g G", gt`top/bottom`],
+    ["^D ^U", gt`half page`],
     ["v V", gt`select`],
     ["a", gt`annotate`],
     ["n N", gt`next/previous note`],

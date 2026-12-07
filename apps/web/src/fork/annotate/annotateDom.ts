@@ -112,3 +112,26 @@ export function scrollRangeIntoView(scroller: HTMLElement, range: Range): void {
     scroller.scrollTop += rect.bottom - (bounds.bottom - margin);
   }
 }
+
+/** The stream offset of the text at a point on screen, searching a little up then down. */
+export function offsetAtPoint(stream: AnnotateTextStream, x: number, y: number): number | null {
+  const doc = document as Document & {
+    caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+  };
+  for (const dy of [0, -8, 8, -16, 16, -32, 32]) {
+    let node: Node | null = null;
+    let offset = 0;
+    if (doc.caretPositionFromPoint) {
+      const position = doc.caretPositionFromPoint(x, y + dy);
+      node = position?.offsetNode ?? null;
+      offset = position?.offset ?? 0;
+    } else {
+      const range = doc.caretRangeFromPoint(x, y + dy);
+      node = range?.startContainer ?? null;
+      offset = range?.startOffset ?? 0;
+    }
+    const found = node === null ? null : offsetForCaret(stream, node, offset);
+    if (found !== null) return found;
+  }
+  return null;
+}
