@@ -47,42 +47,85 @@ function lineEnd(text: string, pos: number): number {
   return end === -1 ? text.length : end;
 }
 
-/** Normal-mode cursor: on a character of its line, never past the last one. */
+function isBlank(char: string | undefined): boolean {
+  return char === undefined || /\s/.test(char);
+}
+
+/** The line's first and last visible characters, or null for a line of only whitespace. */
+function visibleSpan(text: string, start: number): { first: number; last: number } | null {
+  const end = lineEnd(text, start);
+  let first = start;
+  while (first < end && isBlank(text[first])) first += 1;
+  if (first === end) return null;
+  let last = end - 1;
+  while (last > first && isBlank(text[last])) last -= 1;
+  return { first, last };
+}
+
+/** The nearest line with visible text in `direction`, starting from the line at `start`. */
+function visibleLine(text: string, start: number, direction: 1 | -1): number | null {
+  for (let line = start; ;) {
+    if (visibleSpan(text, line) !== null) return line;
+    if (direction === 1) {
+      const end = lineEnd(text, line);
+      if (end >= text.length) return null;
+      line = end + 1;
+    } else {
+      if (line === 0) return null;
+      line = lineStart(text, line - 1);
+    }
+  }
+}
+
+/**
+ * Normal-mode cursor: on a visible character of a line with visible text. Rendered markdown
+ * reads as text with whitespace-only lines (block breaks, source newlines between elements);
+ * no DOM range draws there, so the cursor never rests on them or on leading/trailing blanks.
+ */
 export function clampCursor(text: string, pos: number): number {
   if (text.length === 0) return 0;
   const bounded = Math.max(0, Math.min(pos, text.length - 1));
   const start = lineStart(text, bounded);
-  return Math.min(bounded, Math.max(start, lineEnd(text, bounded) - 1));
+  const line = visibleLine(text, start, 1) ?? visibleLine(text, start, -1);
+  if (line === null) return bounded;
+  const span = visibleSpan(text, line)!;
+  if (line !== start) return span.first;
+  return Math.min(Math.max(bounded, span.first), span.last);
 }
 
 function charClass(char: string | undefined): 0 | 1 | 2 {
-  if (char === undefined || /\s/.test(char)) return 0;
-  return /[\p{L}\p{N}_]/u.test(char) ? 1 : 2;
+  if (isBlank(char)) return 0;
+  return /[\p{L}\p{N}_]/u.test(char!) ? 1 : 2;
 }
 
-function lastColumn(text: string, start: number): number {
-  return Math.max(start, lineEnd(text, start) - 1);
+/** Moves to the next visible line in `direction`, keeping the column where it can. */
+function verticalMove(text: string, cursor: number, direction: 1 | -1): number {
+  const start = lineStart(text, cursor);
+  let target: number | null;
+  if (direction === 1) {
+    const end = lineEnd(text, cursor);
+    target = end >= text.length ? null : visibleLine(text, end + 1, 1);
+  } else {
+    target = start === 0 ? null : visibleLine(text, lineStart(text, start - 1), -1);
+  }
+  if (target === null) return cursor;
+  const span = visibleSpan(text, target)!;
+  return Math.min(Math.max(target + (cursor - start), span.first), span.last);
 }
 
 export function applyMotion(text: string, pos: number, motion: Motion): number {
   const cursor = clampCursor(text, pos);
   const start = lineStart(text, cursor);
-  const end = lineEnd(text, cursor);
+  const span = visibleSpan(text, start) ?? { first: cursor, last: cursor };
   switch (motion) {
     case "left":
-      return Math.max(start, cursor - 1);
+      return Math.max(span.first, cursor - 1);
     case "right":
-      return Math.min(lastColumn(text, start), cursor + 1);
-    case "up": {
-      if (start === 0) return cursor;
-      const previous = lineStart(text, start - 1);
-      return Math.min(previous + (cursor - start), lastColumn(text, previous));
-    }
-    case "down": {
-      if (end >= text.length - 1) return cursor;
-      const next = end + 1;
-      return clampCursor(text, Math.min(next + (cursor - start), lastColumn(text, next)));
-    }
+      return Math.min(span.last, cursor + 1);
+    case "up":
+      return verticalMove(text, cursor, -1);
+    case "down":
+      return verticalMove(text, cursor, 1);
     case "wordForward": {
       let index = cursor;
       const cls = charClass(text[index]);
@@ -98,18 +141,16 @@ export function applyMotion(text: string, pos: number, motion: Motion): number {
       return clampCursor(text, Math.max(0, index));
     }
     case "lineStart":
-      return start;
-    case "firstNonBlank": {
-      let index = start;
-      while (index < end - 1 && /\s/.test(text[index]!)) index += 1;
-      return index;
-    }
+    case "firstNonBlank":
+      return span.first;
     case "lineEnd":
-      return lastColumn(text, start);
+      return span.last;
     case "top":
-      return 0;
-    case "bottom":
-      return clampCursor(text, lineStart(text, Math.max(0, text.length - 1)));
+      return clampCursor(text, 0);
+    case "bottom": {
+      const last = visibleLine(text, lineStart(text, text.length - 1), -1);
+      return last === null ? cursor : visibleSpan(text, last)!.first;
+    }
   }
 }
 

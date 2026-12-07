@@ -8,6 +8,7 @@ import {
   adjacentAnnotation,
   annotationsComposerText,
   applyMotion,
+  clampCursor,
   createAnnotation,
   selectionRange,
   type Annotation,
@@ -40,7 +41,8 @@ describe("applyMotion", () => {
     ["h stops at line start", 22, "left", 22],
     ["j keeps the column", 3, "down", 25],
     ["j clamps to a shorter line", 20, "down", 37],
-    ["j onto an empty line", 30, "down", 39],
+    ["j skips an empty line", 30, "down", 43],
+    ["k skips an empty line", 41, "up", 23],
     ["k keeps the column", 25, "up", 3],
     ["w skips to the next word", 0, "wordForward", 6],
     ["w stops at punctuation", 6, "wordForward", 11],
@@ -54,6 +56,32 @@ describe("applyMotion", () => {
     ["g goes to the top", 30, "top", 0],
   ])("%s", (_name, from, motion, to) => {
     expect(applyMotion(TEXT, from, motion)).toBe(to);
+  });
+});
+
+// Rendered markdown reads with whitespace-only lines: block breaks and source newlines between elements.
+const RENDERED = "\nDone\n\n\nI added it  \n \n  - item";
+
+describe("applyMotion over rendered markdown", () => {
+  it.each<[string, number, Motion, number]>([
+    ["starts on the first visible character", 0, "top", 1],
+    ["j skips whitespace-only lines", 2, "down", 9],
+    ["j keeps the column on the next visible line", 12, "down", 27],
+    ["j lands past leading blanks", 8, "down", 25],
+    ["k skips back over whitespace-only lines", 9, "up", 2],
+    ["$ stops at the last visible character", 8, "lineEnd", 17],
+    ["0 skips leading blanks", 27, "lineStart", 25],
+    ["G goes to the last visible line", 1, "bottom", 25],
+  ])("%s", (_name, from, motion, to) => {
+    expect(applyMotion(RENDERED, from, motion)).toBe(to);
+  });
+
+  it("never rests on a whitespace-only line", () => {
+    for (let pos = 0; pos < RENDERED.length; pos += 1) {
+      const cursor = clampCursor(RENDERED, pos);
+      const line = RENDERED.slice(RENDERED.lastIndexOf("\n", cursor - 1) + 1).split("\n")[0]!;
+      expect(line.trim()).not.toBe("");
+    }
   });
 });
 

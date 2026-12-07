@@ -12,25 +12,25 @@ import { openAnnotateMode } from "./annotateStore";
 
 const REPLIES = [
   { messageId: "message-1", text: "An earlier reply." },
-  { messageId: "message-2", text: "Hello world again.\n\nSecond paragraph" },
+  {
+    messageId: "message-2",
+    text: "## Done\n\nHello world again.\n\n- first item\n- second item\n\n```ts\nconst x = 1;\n```\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\nSecond paragraph",
+  },
 ];
 
-vi.mock(import("../../state/entities"), () => ({
+vi.mock(import("../../state/entities"), async (importOriginal) => ({
+  ...(await importOriginal()),
   useTimelineVisibleTurnItems: (() =>
     REPLIES.map((reply) => ({
       item: { type: "assistant_message", streaming: false, ...reply },
     }))) as never,
 }));
-// Plain paragraphs keep the test off the markdown pipeline; offsets still come from the DOM.
-vi.mock(import("../../components/ChatMarkdown"), () => ({
-  default: (({ text }: { text: string }) => (
-    <div>
-      {text.split("\n\n").map((paragraph) => (
-        <p key={paragraph}>{paragraph}</p>
-      ))}
-    </div>
-  )) as never,
-}));
+function highlightText(name: string): string {
+  const ranges = [...(CSS.highlights.get(name) ?? [])];
+  return ranges.map((range) => range.toString()).join("");
+}
+const cursorText = () => highlightText("t3-annotate-cursor");
+const selectionText = () => highlightText("t3-annotate-selection");
 
 const threadRef = {
   environmentId: EnvironmentId.make("environment"),
@@ -38,7 +38,7 @@ const threadRef = {
 };
 
 describe("AnnotateMode", () => {
-  it("turns a keyboard selection and note into a citation in the composer", async () => {
+  it("moves a drawn cursor over rendered markdown and cites the selection with a note", async () => {
     const composer = { insertTextAtEnd: vi.fn(() => true), submit: vi.fn(), focusAtEnd: vi.fn() };
     const composerRef = { current: composer } as unknown as ComposerHandleRef;
     openAnnotateMode(scopedThreadKey(threadRef));
@@ -48,8 +48,13 @@ describe("AnnotateMode", () => {
     const dialog = page.getByRole("dialog", { name: "Annotate replies" });
     await expect.element(dialog).toHaveFocus();
     await expect.element(page.getByText("Hello world again.")).toBeVisible();
+    await expect.poll(cursorText).toBe("D");
+    await userEvent.keyboard("j");
+    await expect.poll(cursorText).toBe("H");
 
-    await userEvent.keyboard("wv$a");
+    await userEvent.keyboard("v$");
+    await expect.poll(selectionText).toBe("Hello world again.");
+    await userEvent.keyboard("a");
     const note = page.getByRole("textbox", { name: "Note" });
     await expect.element(note).toHaveFocus();
     await userEvent.keyboard("nice{Enter}");
@@ -61,17 +66,16 @@ describe("AnnotateMode", () => {
     expect(composer.insertTextAtEnd).toHaveBeenCalledTimes(1);
     const [text] = composer.insertTextAtEnd.mock.calls[0] as unknown as [string];
     expect(collectAssistantCitations(text).map(({ citation }) => citation)).toEqual([
-      {
+      expect.objectContaining({
         version: 1,
         ...threadRef,
         messageId: MessageId.make("message-2"),
-        text: "world again.",
-        start: 6,
-        end: 18,
-        prefix: "Hello ",
-        suffix: " Second paragraph",
+        text: "Hello world again.",
+        start: 5,
+        end: 23,
+        prefix: "Done ",
         comment: "nice",
-      },
+      }),
     ]);
     await expect.element(dialog).not.toBeInTheDocument();
   });
