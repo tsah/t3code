@@ -411,6 +411,10 @@ export function LineageTreePanel(props: {
     if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Enter") {
       runTreeKey(event, event.key);
     }
+    // Left and right move the text caret while there is text, and fold the tree when there is none.
+    if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && filter === "") {
+      runTreeKey(event, event.key);
+    }
   };
 
   return (
