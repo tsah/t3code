@@ -208,7 +208,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         configState.keybindings
           .filter((entry) => entry.command === "commandPalette.toggle")
           .map((entry) => entry.shortcut.key),
-        ["k"],
+        ["y"], // Fork-only: mod+k opens lineage; the palette moved to mod+shift+y.
       );
     }).pipe(Effect.provide(layerKeybindings())),
   );
