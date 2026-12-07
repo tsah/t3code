@@ -1,0 +1,27 @@
+# Annotate replies
+
+Annotation mode lets you quote passages from assistant replies and comment on them without touching the mouse. Each annotation becomes an assistant quote with your note as its comment, exactly as if you had selected the text and cited it.
+
+Open it with `mod+alt+r` (**Thread: Annotate Replies** in **Settings → Keybindings**), or run **Annotate replies** from the command palette. It opens on the last reply in the thread.
+
+| Keys                     | Action                                                      |
+| ------------------------ | ----------------------------------------------------------- |
+| `h` `j` `k` `l` / arrows | Move by character or line                                   |
+| `w` / `b`                | Next / previous word                                        |
+| `0` / `^` / `$`          | Line start / first non-blank / line end                     |
+| `g` / `G`                | Top / last line                                             |
+| `v` / `V`                | Select characters / whole lines (press again to stop)       |
+| `a` or `Enter`           | Annotate the selection; type a note, `Enter` saves          |
+| `n` / `N`                | Next / previous annotation in this reply                    |
+| `e` / `d`                | Edit / delete the annotation under the cursor               |
+| `[` / `]`                | Previous / next reply                                       |
+| `mod+Enter`              | Send all annotations as your next message                   |
+| `mod+Shift+Enter`        | Put them in the composer so you can add text before sending |
+| `D` (twice)              | Discard all annotations                                     |
+| `Esc`                    | Leave the selection, the note, or annotation mode           |
+
+Notes are optional; an empty note sends a plain quote. In the note field, `Shift+Enter` adds a line and `Esc` cancels.
+
+Leaving with `Esc` keeps your annotations for that thread until you send or discard them, so you can step back into the conversation and return. They are kept in memory only and are lost when the app reloads.
+
+Sending follows the composer's usual rules: while a turn is running, the message is queued or steers the agent depending on your follow-up setting. You can also select text with the mouse and press `a` to annotate it.

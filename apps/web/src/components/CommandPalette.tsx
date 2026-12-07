@@ -89,6 +89,7 @@ import {
   WorkflowIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
+import { annotatePaletteItem } from "~/fork/annotate/annotatePaletteItem";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
@@ -1589,6 +1590,9 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+
+  // Fork-only
+  if (activeThreadKey !== null) actionItems.push(annotatePaletteItem(activeThreadKey, gt));
 
   if (activeThreadPreviewOpen && previewBridge) {
     actionItems.push({

@@ -1,0 +1,94 @@
+import { readAssistantText } from "~/lib/assistantTextSelection";
+
+export type AnnotateTextStream = ReturnType<typeof readAssistantText>;
+
+export const readAnnotateText = readAssistantText;
+
+const HIGHLIGHTS = {
+  annotation: "t3-annotate-note",
+  activeAnnotation: "t3-annotate-note-active",
+  selection: "t3-annotate-selection",
+  cursor: "t3-annotate-cursor",
+} as const;
+
+export type AnnotateHighlightName = keyof typeof HIGHLIGHTS;
+
+/** A DOM range over raw stream offsets, or null when they cover no rendered text. */
+export function rangeForOffsets(
+  root: HTMLElement,
+  stream: AnnotateTextStream,
+  start: number,
+  end: number,
+): Range | null {
+  const first = stream.chunks.find((chunk) => chunk.end > start);
+  const last = stream.chunks.findLast((chunk) => chunk.start < end);
+  if (first === undefined || last === undefined || first.start >= end) return null;
+  const range = root.ownerDocument.createRange();
+  if (first.node.nodeType === Node.TEXT_NODE) {
+    range.setStart(first.node, Math.max(0, start - first.start));
+  } else range.setStartBefore(first.node);
+  if (last.node.nodeType === Node.TEXT_NODE) {
+    range.setEnd(last.node, Math.min(last.end - last.start, end - last.start));
+  } else range.setEndAfter(last.node);
+  return range.collapsed ? null : range;
+}
+
+/** Stream offsets a DOM range covers, as a mouse selection inside the reply. */
+export function offsetsForRange(
+  stream: AnnotateTextStream,
+  range: Range,
+): { start: number; end: number } | null {
+  let start: number | null = null;
+  let end = 0;
+  for (const chunk of stream.chunks) {
+    if (!range.intersectsNode(chunk.node)) continue;
+    const from = range.startContainer === chunk.node ? range.startOffset : 0;
+    const to = range.endContainer === chunk.node ? range.endOffset : chunk.end - chunk.start;
+    if (from >= to) continue;
+    start ??= chunk.start + from;
+    end = chunk.start + to;
+  }
+  return start === null ? null : { start, end };
+}
+
+/** The stream offset of a caret in a text node, as a click leaves it. */
+export function offsetForCaret(stream: AnnotateTextStream, node: Node, offset: number) {
+  const chunk = stream.chunks.find((candidate) => candidate.node === node);
+  return chunk === undefined ? null : chunk.start + offset;
+}
+
+function highlightRegistry(): HighlightRegistry | null {
+  return typeof CSS !== "undefined" && "highlights" in CSS ? CSS.highlights : null;
+}
+
+export function paintAnnotateHighlights(
+  ranges: Partial<Record<AnnotateHighlightName, ReadonlyArray<Range>>>,
+): void {
+  const registry = highlightRegistry();
+  if (!registry) return;
+  let priority = 0;
+  for (const [key, name] of Object.entries(HIGHLIGHTS)) {
+    const highlight = new Highlight(...(ranges[key as AnnotateHighlightName] ?? []));
+    highlight.priority = priority;
+    priority += 1;
+    registry.set(name, highlight);
+  }
+}
+
+export function clearAnnotateHighlights(): void {
+  const registry = highlightRegistry();
+  if (!registry) return;
+  for (const name of Object.values(HIGHLIGHTS)) registry.delete(name);
+}
+
+/** Scrolls the least distance that shows the range inside the scroller, with some margin. */
+export function scrollRangeIntoView(scroller: HTMLElement, range: Range): void {
+  const rect = range.getBoundingClientRect();
+  if (rect.width === 0 && rect.height === 0) return;
+  const bounds = scroller.getBoundingClientRect();
+  const margin = Math.min(64, bounds.height / 4);
+  if (rect.top < bounds.top + margin) scroller.scrollTop -= bounds.top + margin - rect.top;
+  else if (rect.bottom > bounds.bottom - margin) {
+    scroller.scrollTop += rect.bottom - (bounds.bottom - margin);
+  }
+}

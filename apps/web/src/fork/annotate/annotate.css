@@ -1,0 +1,22 @@
+/* Fork-only: annotation mode paints with the CSS highlight registry so the rendered reply keeps
+   its DOM, and offsets map exactly onto the text a citation quotes. */
+::highlight(t3-annotate-note) {
+  background-color: color-mix(in oklab, var(--primary) 18%, transparent);
+  text-decoration-line: underline;
+  text-decoration-color: color-mix(in oklab, var(--primary) 70%, transparent);
+}
+
+::highlight(t3-annotate-note-active) {
+  background-color: color-mix(in oklab, var(--primary) 32%, transparent);
+  text-decoration-line: underline;
+  text-decoration-color: var(--primary);
+}
+
+::highlight(t3-annotate-selection) {
+  background-color: color-mix(in oklab, var(--primary) 45%, transparent);
+}
+
+::highlight(t3-annotate-cursor) {
+  color: var(--background);
+  background-color: var(--foreground);
+}

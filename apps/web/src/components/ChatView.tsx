@@ -43,6 +43,8 @@ import { useComposerSend } from "./chat/useComposerSend";
 import { useComposerResume } from "./chat/useComposerResume";
 import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
 import { closeThreadFind, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
+import { AnnotateModeHost } from "~/fork/annotate/AnnotateMode";
+import { openAnnotateMode, useAnnotateModeOpen } from "~/fork/annotate/annotateStore";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
 import { useUsageLimitRecoveryBannerItem } from "./chat/UsageLimitRecoveryBanner";
 import {
@@ -3109,8 +3111,10 @@ export default function ChatView(props: ChatViewProps) {
     if (activeRightPanelSurface) closeRightPanelSurface(activeRightPanelSurface);
   });
 
+  // Fork-only: annotation mode owns the keyboard while open.
+  const annotateModeOpen = useAnnotateModeOpen(activeThreadKey);
   useChatShortcuts({
-    enabled: activeThreadId !== null && !backgroundThread,
+    enabled: activeThreadId !== null && !backgroundThread && !annotateModeOpen,
     embedded,
     composerElement: composerOverlayElement,
     keybindings,
@@ -3138,6 +3142,11 @@ export default function ChatView(props: ChatViewProps) {
         if (!isServerThread || serverConfig?.threadFind !== true || activeThreadKey === null)
           return false;
         openThreadFind(activeThreadKey);
+      },
+      // Fork-only
+      "thread.annotate": () => {
+        if (activeThreadKey === null) return false;
+        openAnnotateMode(activeThreadKey);
       },
       "composer.cycleHost": ({ event }) => {
         if (!canChangeEnvironment) return false;
@@ -4618,6 +4627,10 @@ export default function ChatView(props: ChatViewProps) {
       {embedded ? null : <LinkPullRequestDialogHost />}
       {embedded || backgroundThread ? null : <ThreadHandoffFollower shell={activeThreadShell} />}
       <ThreadVisitWatermark threadRef={routeThreadRef} />
+      {/* Fork-only */}
+      {embedded || backgroundThread || activeThreadRef === null ? null : (
+        <AnnotateModeHost threadRef={activeThreadRef} composerRef={composerRef} />
+      )}
       <ExpandedImageDialogHost
         threadKey={routeThreadKey}
         onAttachFile={canAttachPreviewFile ? onAttachPreviewFile : undefined}
