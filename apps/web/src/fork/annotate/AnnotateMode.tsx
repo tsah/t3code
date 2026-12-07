@@ -26,12 +26,14 @@ import {
   clampCursor,
   createAnnotation,
   orderAnnotations,
+  repliesInView,
   selectionRange,
   type Annotation,
   type Motion,
   type VisualMode,
 } from "./annotate.logic";
 import {
+  assistantRowsOnScreen,
   clearAnnotateHighlights,
   offsetForCaret,
   offsetsForRange,
@@ -47,6 +49,7 @@ import {
   useAnnotateModeOpen,
   useAnnotations,
 } from "./annotateStore";
+import { ReplyPicker } from "./ReplyPicker";
 import "./annotate.css";
 
 const MOTION_KEYS: Readonly<Record<string, Motion>> = {
@@ -91,7 +94,7 @@ export function AnnotateModeHost(props: {
   const open = useAnnotateModeOpen(threadKey);
   if (!open) return null;
   return (
-    <AnnotateMode
+    <AnnotateOpen
       threadKey={threadKey}
       threadRef={props.threadRef}
       composerRef={props.composerRef}
@@ -99,14 +102,38 @@ export function AnnotateModeHost(props: {
   );
 }
 
+/**
+ * Opens on the reply on screen. With several on screen, first numbers them so a key picks one;
+ * with none, opens on the last reply.
+ */
+function AnnotateOpen(props: {
+  readonly threadKey: string;
+  readonly threadRef: ScopedThreadRef;
+  readonly composerRef: ComposerHandleRef;
+}) {
+  const [onScreen] = useState(() =>
+    repliesInView(assistantRowsOnScreen(document), 0, window.innerHeight),
+  );
+  const [picked, setPicked] = useState<string | null | undefined>(() =>
+    onScreen.length > 1 ? undefined : (onScreen[0]?.messageId ?? null),
+  );
+  if (picked === undefined) {
+    return <ReplyPicker replies={onScreen} onPick={setPicked} onCancel={closeAnnotateMode} />;
+  }
+  return <AnnotateMode {...props} initialMessageId={picked} />;
+}
+
 function AnnotateMode({
   threadKey,
   threadRef,
   composerRef,
+  initialMessageId,
 }: {
   readonly threadKey: string;
   readonly threadRef: ScopedThreadRef;
   readonly composerRef: ComposerHandleRef;
+  /** The reply to open on; the last one when null or gone. */
+  readonly initialMessageId: string | null;
 }) {
   const gt = useGT();
   const turnItems = useTimelineVisibleTurnItems(threadRef);
@@ -130,8 +157,11 @@ function AnnotateMode({
     replies.push({ messageId: item.messageId, text: item.text });
   }
   const replyOrder = replies.map((reply) => reply.messageId);
+  const openedOnIndex =
+    initialMessageId === null ? -1 : replyOrder.indexOf(initialMessageId as MessageId);
+  const startIndex = openedOnIndex === -1 ? replies.length - 1 : openedOnIndex;
   const currentIndex =
-    replies.length === 0 ? -1 : Math.min(replyIndex ?? replies.length - 1, replies.length - 1);
+    replies.length === 0 ? -1 : Math.min(replyIndex ?? startIndex, replies.length - 1);
   const reply = currentIndex === -1 ? null : replies[currentIndex]!;
   const replyMessageId = reply?.messageId ?? null;
   const ordered = orderAnnotations(annotations, replyOrder);

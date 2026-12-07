@@ -10,6 +10,7 @@ import {
   applyMotion,
   clampCursor,
   createAnnotation,
+  repliesInView,
   selectionRange,
   type Annotation,
   type Motion,
@@ -153,5 +154,25 @@ describe("annotations to citations", () => {
     expect(adjacentAnnotation(all, first, 13, 1)).toBe(a);
     expect(adjacentAnnotation(all, first, 13, -1)).toBe(a);
     expect(adjacentAnnotation(all, first, 0, -1)).toBe(b);
+  });
+});
+
+describe("repliesInView", () => {
+  const ids = (rows: ReadonlyArray<{ readonly messageId: string }>) =>
+    rows.map((row) => row.messageId);
+  const rows = [
+    { messageId: "three", top: 700, bottom: 1400, left: 0, right: 600 },
+    { messageId: "one", top: -500, bottom: 10, left: 0, right: 600 },
+    { messageId: "two", top: 100, bottom: 700, left: 0, right: 600 },
+  ];
+
+  it("lists the replies on screen top first, skipping slivers", () => {
+    expect(ids(repliesInView(rows, 0, 800))).toEqual(["two", "three"]);
+    expect(ids(repliesInView(rows, 0, 2000, 5))).toEqual(["one", "two", "three"]);
+  });
+
+  it("finds nothing when no reply is on screen", () => {
+    expect(repliesInView(rows, 2000, 2800)).toEqual([]);
+    expect(repliesInView([], 0, 800)).toEqual([]);
   });
 });

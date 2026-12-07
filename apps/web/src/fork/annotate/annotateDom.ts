@@ -1,8 +1,28 @@
 import { readAssistantText } from "~/lib/assistantTextSelection";
 
+import type { ReplyOnScreen } from "./annotate.logic";
+
 export type AnnotateTextStream = ReturnType<typeof readAssistantText>;
 
 export const readAnnotateText = readAssistantText;
+
+/** The assistant replies the timeline has rendered, with where each sits on screen. */
+export function assistantRowsOnScreen(doc: Document): ReadonlyArray<ReplyOnScreen> {
+  const rows: ReplyOnScreen[] = [];
+  for (const element of doc.querySelectorAll<HTMLElement>(
+    '[data-message-role="assistant"][data-message-id]',
+  )) {
+    const rect = element.getBoundingClientRect();
+    rows.push({
+      messageId: element.dataset.messageId!,
+      top: rect.top,
+      bottom: rect.bottom,
+      left: rect.left,
+      right: rect.right,
+    });
+  }
+  return rows;
+}
 
 const HIGHLIGHTS = {
   annotation: "t3-annotate-note",

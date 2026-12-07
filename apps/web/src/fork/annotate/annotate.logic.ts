@@ -268,3 +268,26 @@ export function annotationsComposerText(
     )
     .join("");
 }
+
+/** Where a reply sits on screen, as `assistantRowsOnScreen` reads it. */
+export interface ReplyOnScreen {
+  readonly messageId: string;
+  readonly top: number;
+  readonly bottom: number;
+  readonly left: number;
+  readonly right: number;
+}
+
+/** The replies showing at least `minShown` pixels between `viewTop` and `viewBottom`, top first. */
+export function repliesInView(
+  rows: ReadonlyArray<ReplyOnScreen>,
+  viewTop: number,
+  viewBottom: number,
+  minShown = 24,
+): ReadonlyArray<ReplyOnScreen> {
+  const seen = new Set<string>();
+  return rows
+    .filter((row) => Math.min(row.bottom, viewBottom) - Math.max(row.top, viewTop) >= minShown)
+    .toSorted((a, b) => a.top - b.top)
+    .filter((row) => !seen.has(row.messageId) && seen.add(row.messageId));
+}
