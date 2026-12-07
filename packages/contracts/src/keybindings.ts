@@ -118,6 +118,8 @@ export const STATIC_KEYBINDING_COMMANDS = [
   "usage.period.month",
   "usage.period.quarter",
   "lineage.toggle", // Fork-only
+  // Fork-only: keyboard annotation of assistant replies.
+  "thread.annotate",
   ...MODEL_PICKER_KEYBINDING_COMMANDS,
   ...THREAD_KEYBINDING_COMMANDS,
 ] as const;
