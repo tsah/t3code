@@ -48,6 +48,7 @@ export * from "./applicationEvent.ts";
 export * from "./orchestratorMcp.ts";
 // Fork-only (tsah/fork).
 export * from "./forkThreadLinks.ts";
+export * from "./forkUsageTakeover.ts";
 export * from "./peerLink.ts";
 export * from "./threadMetadataMcp.ts";
 export * from "./threadPullRequest.ts";

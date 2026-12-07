@@ -72,6 +72,7 @@ import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeConte
 import { scopedIdleCompaction } from "./scopedSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
+import { ForkUsageTakeoverSettings } from "../../fork/ForkUsageTakeoverSettings"; // Fork-only
 import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";
@@ -2081,6 +2082,8 @@ export function ThreadsSettingsPanel() {
           }
         />
       </SettingsSection>
+      {/* Fork-only (tsah/fork): usage-limit takeover. */}
+      {!isProjectScope ? <ForkUsageTakeoverSettings /> : null}
 
       {hasServerTargets ? (
         <SettingsSection id="auto-settle" title={gt`Auto-settle`}>

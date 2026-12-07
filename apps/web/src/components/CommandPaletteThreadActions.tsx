@@ -20,6 +20,7 @@ import {
   Trash2Icon,
 } from "lucide-react";
 
+import { useForkUsageTakeoverPaletteItems } from "../fork/useForkUsageTakeoverPaletteItems"; // Fork-only
 import { useThreadActionMenu } from "../hooks/useThreadActionMenu";
 import {
   ADDON_ICON_CLASS,
@@ -66,6 +67,7 @@ export function useCommandPaletteThreadActions(input: {
   readonly projectCwd: string | null;
 }): Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> {
   const { readMenu } = useThreadActionMenu({ ...input, canShareWithGuest: false });
+  const forkItems = useForkUsageTakeoverPaletteItems(input.threadRef); // Fork-only
   const menu = readMenu();
   if (!menu) return [];
 
@@ -105,5 +107,5 @@ export function useCommandPaletteThreadActions(input: {
     };
   };
 
-  return menu.items.flatMap((item) => toPaletteItem(item) ?? []);
+  return [...menu.items.flatMap((item) => toPaletteItem(item) ?? []), ...forkItems];
 }
