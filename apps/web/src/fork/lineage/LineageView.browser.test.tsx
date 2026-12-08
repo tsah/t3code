@@ -169,3 +169,23 @@ it("folds settled threads into one row and keeps the current thread folded", asy
   await userEvent.keyboard("{Enter}");
   await expect.element(item("Settled a")).toHaveAttribute("aria-level", "3");
 });
+
+it("counts threads that need you in the header", async () => {
+  const id = (value: string) => ThreadId.make(value);
+  await using screen = await render(
+    <Dialog open>
+      <LineageTreePanel
+        threads={[
+          makeThreadFixture({ id: id("asks"), title: "Asks thread", hasPendingApprovals: true }),
+          makeThreadFixture({ id: id("quiet"), title: "Quiet thread" }),
+        ]}
+        links={new Map()}
+        hostLabels={new Map([[ENV, "albatross"]])}
+        initialFocusKey={null}
+        onOpenThread={vi.fn()}
+        onReparent={vi.fn(() => Promise.resolve({ ok: true as const }))}
+      />
+    </Dialog>,
+  );
+  await expect.element(screen.getByText("1 needs you")).toBeVisible();
+});

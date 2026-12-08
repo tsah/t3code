@@ -439,14 +439,15 @@ export function LineageTreePanel(props: {
                 {gt`${plural(
                   { count: needYou },
                   {
-                    one: part`${{ count: String(needYou) }} needs you`,
-                    other: part`${{ count: String(needYou) }} need you`,
+                    // The same value as the plural's count: gt refuses one name bound twice.
+                    one: part`${{ count: needYou }} needs you`,
+                    other: part`${{ count: needYou }} need you`,
                   },
                 )}`}
               </span>
             ) : null}
             {needYou > 0 && running > 0 ? " · " : null}
-            {running > 0 ? gt`${{ count: String(running) }} running` : null}
+            {running > 0 ? gt`${{ count: running }} running` : null}
           </span>
         </div>
         <LineageKeyHints showArchived={showArchived} sort={sort} moving={movingKey !== null} />
