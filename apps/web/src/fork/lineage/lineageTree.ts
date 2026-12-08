@@ -342,18 +342,11 @@ export function lineageShowsHosts(threads: ReadonlyArray<Pick<LineageThread, "en
 /** The key of the row that folds the settled children of `parentKey` (null: top level). */
 export const settledGroupKey = (parentKey: string | null): string => `settled:${parentKey ?? ""}`;
 
-/**
- * The children that fold into one "settled" row: settled with nothing under them still going,
- * and not pinned. Fewer than two are not worth a row of their own, so they stay inline.
- */
-export function settledGroup<T extends LineageThread>(
+/** The children that fold into the level's "settled" row: every settled one, whatever is under it. */
+function settledGroup<T extends LineageThread>(
   children: ReadonlyArray<LineageNode<T>>,
 ): ReadonlyArray<LineageNode<T>> {
-  const settled = children.filter(
-    (child) =>
-      child.status === "settled" && child.subtreeStatus === "settled" && child.subtreePin === null,
-  );
-  return settled.length >= 2 ? settled : [];
+  return children.filter((child) => child.status === "settled");
 }
 
 /**
@@ -409,6 +402,8 @@ export interface LineageSettledRow {
   readonly key: string;
   readonly parentKey: string | null;
   readonly count: number;
+  /** The most pressing status among the folded threads and everything under them. */
+  readonly subtreeStatus: LineageStatus;
   readonly depth: number;
   readonly expanded: boolean;
 }
@@ -441,7 +436,20 @@ export function flattenLineageForest<T extends LineageThread & { readonly title:
       if (group.length === 0) return;
       const key = settledGroupKey(parentKey);
       const expanded = !collapsed.has(key);
-      rows.push({ type: "settled", key, parentKey, count: group.length, depth, expanded });
+      const subtreeStatus = group.reduce<LineageStatus>(
+        (best, child) =>
+          STATUS_RANK[child.subtreeStatus] < STATUS_RANK[best] ? child.subtreeStatus : best,
+        "settled",
+      );
+      rows.push({
+        type: "settled",
+        key,
+        parentKey,
+        count: group.length,
+        subtreeStatus,
+        depth,
+        expanded,
+      });
       if (expanded) for (const child of group) visit(child, depth + 1);
     };
     const visit = (node: LineageNode<T>, depth: number) => {

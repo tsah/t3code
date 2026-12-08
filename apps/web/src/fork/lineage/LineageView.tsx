@@ -701,7 +701,9 @@ function LineageSettledTreeRow(props: {
   readonly onToggle: (key: string, expanded: boolean) => void;
 }) {
   const gt = useGT();
-  const { key, depth, expanded, count } = props.row;
+  const { key, depth, expanded, count, subtreeStatus } = props.row;
+  // Folded, it says when something under it is more pressing than settled.
+  const below = !expanded && subtreeStatus !== "settled" ? STATUS_LOOK[subtreeStatus] : null;
   return (
     <div
       id={rowDomId(key)}
@@ -726,6 +728,13 @@ function LineageSettledTreeRow(props: {
       <span className="truncate">{gt({
         context: "a folded group of settled threads",
       })`${{ count }} settled`}</span>
+      {below === null ? null : (
+        <below.Icon
+          role="img"
+          aria-label={gt`Below: ${{ status: lineageStatusLabel(subtreeStatus, null, gt) }}`}
+          className={cn("size-3.5 shrink-0", below.className)}
+        />
+      )}
     </div>
   );
 }
