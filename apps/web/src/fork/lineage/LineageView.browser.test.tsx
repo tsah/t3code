@@ -128,3 +128,44 @@ it("walks the tree across hosts, opens on Enter, and moves a thread with m then 
     );
   expect(onReparent).toHaveBeenCalledTimes(1);
 });
+
+it("folds settled threads into one row and keeps the current thread folded", async () => {
+  const id = (value: string) => ThreadId.make(value);
+  const child = (value: string) =>
+    makeThreadFixture({
+      id: id(value),
+      title: `Settled ${value}`,
+      settledOverride: "settled",
+      lineage: {
+        rootThreadId: id("root"),
+        parentThreadId: id("root"),
+        relationshipToParent: "fork",
+      },
+    });
+  await using screen = await render(
+    <Dialog open>
+      <LineageTreePanel
+        threads={[
+          makeThreadFixture({ id: id("root"), title: "Root thread" }),
+          child("a"),
+          child("b"),
+        ]}
+        links={new Map()}
+        hostLabels={new Map([[ENV, "albatross"]])}
+        initialFocusKey={lineageKey(ENV, id("root"))}
+        onOpenThread={vi.fn()}
+        onReparent={vi.fn(() => Promise.resolve({ ok: true as const }))}
+      />
+    </Dialog>,
+  );
+  const item = (name: string) => screen.getByRole("treeitem", { name: new RegExp(name) });
+  await expect.element(item("Root thread")).toHaveAttribute("aria-expanded", "false");
+  await expect
+    .element(screen.getByRole("textbox", { name: "Filter threads by title or host" }))
+    .toHaveFocus();
+  await userEvent.keyboard("{Tab}l{ArrowDown}");
+  await expect.element(item("2 settled")).toHaveAttribute("aria-selected", "true");
+  await expect.element(item("Settled a")).not.toBeInTheDocument();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(item("Settled a")).toHaveAttribute("aria-level", "3");
+});

@@ -56,7 +56,8 @@ import {
   type LineageLinkEdit,
   type LineageMoveRefusal,
   lineageMoveRefusal,
-  type LineageRow,
+  type LineageSettledRow,
+  type LineageThreadRow,
   lineageShowsHosts,
   type LineageSort,
   type LineageStatus,
@@ -70,6 +71,10 @@ const NO_TOGGLED: ReadonlyMap<string, boolean> = new Map();
 const NO_VISITS: Readonly<Record<string, string>> = {};
 
 const rowDomId = (key: string) => `fork-lineage-row-${key}`;
+
+/** The row the keys act on: tinted and outlined, so it stands apart from a hovered row. */
+const FOCUSED_ROW =
+  "bg-primary/15 text-foreground outline-1 outline-primary/70 -outline-offset-1 outline-solid";
 
 const scrollIntoView = (element: HTMLElement | null) => {
   element?.scrollIntoView({ block: "nearest" });
@@ -229,9 +234,7 @@ export function LineageTreePanel(props: {
   });
   const collapsed = lineageCollapsedKeys(forest, toggled, props.initialFocusKey);
   const rows = flattenLineageForest(forest, collapsed, filter, hostOf);
-  const focused = rows.some((row) => row.node.key === focusedKey)
-    ? focusedKey
-    : (rows[0]?.node.key ?? null);
+  const focused = rows.some((row) => row.key === focusedKey) ? focusedKey : (rows[0]?.key ?? null);
   let needYou = 0;
   let running = 0;
   for (const node of forest.byKey.values()) {
@@ -296,7 +299,8 @@ export function LineageTreePanel(props: {
 
   /** `m`, `p`, `-` and `x`: move and detach. True when the key was one of them. */
   const runEditKey = (key: string): boolean => {
-    if (focused === null) return false;
+    // The settled row is not a thread: nothing to move or detach.
+    if (focused === null || !forest.byKey.has(focused)) return false;
     if (key === "x") {
       setMovingKey(null);
       const refusal = lineageMoveRefusal(forest, focused, null);
@@ -485,18 +489,27 @@ export function LineageTreePanel(props: {
             {filter === "" ? <T>No threads.</T> : <T>No thread matches.</T>}
           </p>
         ) : (
-          rows.map((row) => (
-            <LineageTreeRow
-              key={row.node.key}
-              row={row}
-              host={showHosts ? (hostOf(row.node.thread.environmentId) ?? "") : null}
-              focused={row.node.key === focused}
-              moving={row.node.key === movingKey}
-              detaching={row.node.key === detachKey}
-              onOpen={openKey}
-              onToggle={setExpanded}
-            />
-          ))
+          rows.map((row) =>
+            row.type === "settled" ? (
+              <LineageSettledTreeRow
+                key={row.key}
+                row={row}
+                focused={row.key === focused}
+                onToggle={setExpanded}
+              />
+            ) : (
+              <LineageTreeRow
+                key={row.node.key}
+                row={row}
+                host={showHosts ? (hostOf(row.node.thread.environmentId) ?? "") : null}
+                focused={row.node.key === focused}
+                moving={row.node.key === movingKey}
+                detaching={row.node.key === detachKey}
+                onOpen={openKey}
+                onToggle={setExpanded}
+              />
+            ),
+          )
         )}
       </div>
     </DialogPopup>
@@ -558,7 +571,7 @@ function LineageKeyHints(props: {
 }
 
 function LineageTreeRow(props: {
-  readonly row: LineageRow<LineageThreadShell>;
+  readonly row: LineageThreadRow<LineageThreadShell>;
   /** The host's name, or null when every thread shares one host. */
   readonly host: string | null;
   readonly focused: boolean;
@@ -603,7 +616,7 @@ function LineageTreeRow(props: {
       data-moving={props.moving || undefined}
       className={cn(
         "flex h-8 cursor-pointer items-center gap-2 rounded-md pe-2 text-sm",
-        props.focused ? "bg-accent text-accent-foreground" : "hover:bg-accent/50",
+        props.focused ? FOCUSED_ROW : "hover:bg-accent/50",
         props.moving && "outline-1 outline-primary outline-dashed -outline-offset-1",
         props.detaching && "outline-1 outline-destructive outline-dashed -outline-offset-1",
       )}
@@ -677,6 +690,42 @@ function LineageTreeRow(props: {
       <span className="w-16 shrink-0 text-end text-muted-foreground text-xs tabular-nums">
         {updated}
       </span>
+    </div>
+  );
+}
+
+/** The row folding a level's settled threads; Enter, `l` and `h` open and close it. */
+function LineageSettledTreeRow(props: {
+  readonly row: LineageSettledRow;
+  readonly focused: boolean;
+  readonly onToggle: (key: string, expanded: boolean) => void;
+}) {
+  const gt = useGT();
+  const { key, depth, expanded, count } = props.row;
+  return (
+    <div
+      id={rowDomId(key)}
+      ref={props.focused ? scrollIntoView : undefined}
+      role="treeitem"
+      aria-level={depth + 1}
+      aria-expanded={expanded}
+      aria-selected={props.focused}
+      data-focused={props.focused || undefined}
+      data-settled-group
+      className={cn(
+        "flex h-8 cursor-pointer items-center gap-2 rounded-md pe-2 text-muted-foreground text-sm",
+        props.focused ? FOCUSED_ROW : "hover:bg-accent/50",
+      )}
+      style={{ paddingInlineStart: `${depth * 1.25 + 0.25}rem` }}
+      onClick={() => props.onToggle(key, !expanded)}
+    >
+      <span className="flex size-5 shrink-0 items-center justify-center">
+        <ChevronRightIcon className={cn("size-3.5", expanded && "rotate-90")} />
+      </span>
+      <CheckCheckIcon aria-hidden className="size-4 shrink-0" />
+      <span className="truncate">{gt({
+        context: "a folded group of settled threads",
+      })`${{ count }} settled`}</span>
     </div>
   );
 }

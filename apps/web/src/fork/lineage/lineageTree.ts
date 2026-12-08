@@ -339,23 +339,53 @@ export function lineageShowsHosts(threads: ReadonlyArray<Pick<LineageThread, "en
   return threads.some((thread) => thread.environmentId !== first);
 }
 
+/** The key of the row that folds the settled children of `parentKey` (null: top level). */
+export const settledGroupKey = (parentKey: string | null): string => `settled:${parentKey ?? ""}`;
+
+/**
+ * The children that fold into one "settled" row: settled with nothing under them still going,
+ * and not pinned. Fewer than two are not worth a row of their own, so they stay inline.
+ */
+export function settledGroup<T extends LineageThread>(
+  children: ReadonlyArray<LineageNode<T>>,
+): ReadonlyArray<LineageNode<T>> {
+  const settled = children.filter(
+    (child) =>
+      child.status === "settled" && child.subtreeStatus === "settled" && child.subtreePin === null,
+  );
+  return settled.length >= 2 ? settled : [];
+}
+
 /**
  * What starts collapsed: top-level threads and settled threads, at any depth, that have children,
- * except those on the path to `currentKey`, so the view opens on the current lineage. `toggled`
- * holds the threads opened or closed by hand since, and wins over that default.
+ * and the settled rows; except the ancestors of `currentKey` and the settled row holding it, so
+ * the view opens on the current thread, itself folded. `toggled` holds the rows opened or closed
+ * by hand since, and wins over that default.
  */
 export function lineageCollapsedKeys<T extends LineageThread>(
   forest: LineageForest<T>,
   toggled: ReadonlyMap<string, boolean>,
   currentKey: string | null,
 ): ReadonlySet<string> {
-  const currentPath = new Set<string>();
-  for (let at = currentKey; at !== null; at = forest.byKey.get(at)?.parentKey ?? null) {
-    currentPath.add(at);
+  const ancestors = new Set<string>();
+  const onPath = new Set<string>(currentKey === null ? [] : [currentKey]);
+  for (let at = forest.byKey.get(currentKey ?? "")?.parentKey ?? null; at !== null;) {
+    ancestors.add(at);
+    onPath.add(at);
+    at = forest.byKey.get(at)?.parentKey ?? null;
   }
   const collapsed = new Set<string>();
+  const foldSettled = (parentKey: string | null, children: ReadonlyArray<LineageNode<T>>) => {
+    const group = settledGroup(children);
+    if (group.length > 0 && !group.some((child) => onPath.has(child.key))) {
+      collapsed.add(settledGroupKey(parentKey));
+    }
+  };
+  foldSettled(null, forest.roots);
   for (const node of forest.byKey.values()) {
-    if (node.children.length === 0 || currentPath.has(node.key)) continue;
+    if (node.children.length === 0) continue;
+    foldSettled(node.key, node.children);
+    if (ancestors.has(node.key)) continue;
     if (node.parentKey === null || node.status === "settled") collapsed.add(node.key);
   }
   for (const [key, expanded] of toggled) {
@@ -365,15 +395,30 @@ export function lineageCollapsedKeys<T extends LineageThread>(
   return collapsed;
 }
 
-export interface LineageRow<T extends LineageThread> {
+export interface LineageThreadRow<T extends LineageThread> {
+  readonly type: "thread";
+  readonly key: string;
   readonly node: LineageNode<T>;
   readonly depth: number;
   readonly expanded: boolean;
 }
 
+/** One row standing for the settled children of `parentKey`, as `settledGroup` picks them. */
+export interface LineageSettledRow {
+  readonly type: "settled";
+  readonly key: string;
+  readonly parentKey: string | null;
+  readonly count: number;
+  readonly depth: number;
+  readonly expanded: boolean;
+}
+
+export type LineageRow<T extends LineageThread> = LineageThreadRow<T> | LineageSettledRow;
+
 /**
- * The rows on screen, depth first. With a filter, rows whose title or host matches show with
- * their ancestors, opened whatever `collapsed` says.
+ * The rows on screen, depth first, each level's settled threads folded into one row after the
+ * rest. With a filter, rows whose title or host matches show with their ancestors, opened
+ * whatever `collapsed` says, and nothing folds.
  */
 export function flattenLineageForest<T extends LineageThread & { readonly title: string }>(
   forest: LineageForest<T>,
@@ -383,13 +428,28 @@ export function flattenLineageForest<T extends LineageThread & { readonly title:
 ): ReadonlyArray<LineageRow<T>> {
   const query = filter.trim().toLocaleLowerCase();
   const rows: LineageRow<T>[] = [];
+  const threadRow = (node: LineageNode<T>, depth: number, expanded: boolean) =>
+    rows.push({ type: "thread", key: node.key, node, depth, expanded });
   if (query === "") {
+    const visitLevel = (
+      parentKey: string | null,
+      children: ReadonlyArray<LineageNode<T>>,
+      depth: number,
+    ) => {
+      const group = settledGroup(children);
+      for (const child of children) if (!group.includes(child)) visit(child, depth);
+      if (group.length === 0) return;
+      const key = settledGroupKey(parentKey);
+      const expanded = !collapsed.has(key);
+      rows.push({ type: "settled", key, parentKey, count: group.length, depth, expanded });
+      if (expanded) for (const child of group) visit(child, depth + 1);
+    };
     const visit = (node: LineageNode<T>, depth: number) => {
       const expanded = node.children.length > 0 && !collapsed.has(node.key);
-      rows.push({ node, depth, expanded });
-      if (expanded) for (const child of node.children) visit(child, depth + 1);
+      threadRow(node, depth, expanded);
+      if (expanded) visitLevel(node.key, node.children, depth + 1);
     };
-    for (const root of forest.roots) visit(root, 0);
+    visitLevel(null, forest.roots, 0);
     return rows;
   }
   const matches = new Map<LineageNode<T>, boolean>();
@@ -405,7 +465,7 @@ export function flattenLineageForest<T extends LineageThread & { readonly title:
   const visit = (node: LineageNode<T>, depth: number) => {
     if (!matches.get(node)) return;
     const shownChildren = node.children.filter((child) => matches.get(child));
-    rows.push({ node, depth, expanded: shownChildren.length > 0 });
+    threadRow(node, depth, shownChildren.length > 0);
     for (const child of shownChildren) visit(child, depth + 1);
   };
   for (const root of forest.roots) visit(root, 0);
@@ -428,12 +488,18 @@ export function lineageKeyAction<T extends LineageThread>(
   key: string,
 ): LineageKeyAction {
   if (rows.length === 0) return NONE;
-  const index = rows.findIndex((row) => row.node.key === focusedKey);
+  const index = rows.findIndex((row) => row.key === focusedKey);
   const row = index === -1 ? undefined : rows[index];
   const focusAt = (at: number): LineageKeyAction => ({
     type: "focus",
-    key: rows[Math.max(0, Math.min(rows.length - 1, at))]!.node.key,
+    key: rows[Math.max(0, Math.min(rows.length - 1, at))]!.key,
   });
+  // The row above that holds this one: its parent thread, or the settled row it folds into.
+  const holder =
+    row === undefined
+      ? undefined
+      : rows.slice(0, index).findLast((above) => above.depth < row.depth);
+  const hasChildren = row !== undefined && (row.type === "settled" || row.node.children.length > 0);
   switch (key) {
     case "j":
     case "ArrowDown":
@@ -448,16 +514,20 @@ export function lineageKeyAction<T extends LineageThread>(
     case "h":
     case "ArrowLeft":
       if (row === undefined) return focusAt(0);
-      if (row.expanded) return { type: "collapse", key: row.node.key };
-      return row.node.parentKey === null ? NONE : { type: "focus", key: row.node.parentKey };
+      if (row.expanded) return { type: "collapse", key: row.key };
+      return holder === undefined ? NONE : { type: "focus", key: holder.key };
     case "l":
     case "ArrowRight":
       if (row === undefined) return focusAt(0);
-      if (row.node.children.length === 0) return NONE;
-      if (!row.expanded) return { type: "expand", key: row.node.key };
+      if (!hasChildren) return NONE;
+      if (!row.expanded) return { type: "expand", key: row.key };
       return focusAt(index + 1);
     case "Enter":
-      return row === undefined ? NONE : { type: "open", key: row.node.key };
+      if (row === undefined) return NONE;
+      // The settled row has no thread to open; Enter folds or unfolds it.
+      if (row.type === "settled")
+        return { type: row.expanded ? "collapse" : "expand", key: row.key };
+      return { type: "open", key: row.key };
     default:
       return NONE;
   }

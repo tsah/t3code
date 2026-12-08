@@ -14,7 +14,9 @@ import {
   type LineageSort,
   type LineageStatus,
   lineageStatus,
+  type LineageRow,
   type LineageThread,
+  settledGroupKey,
 } from "./lineageTree";
 
 const ENV = EnvironmentId.make("env-1");
@@ -90,10 +92,16 @@ function forest(
   });
 }
 
+/** A row's thread id, or `[N settled]` for the row folding settled threads. */
+function rowId(row: LineageRow<TestThread>): string {
+  return row.type === "thread" ? row.node.thread.id : `[${row.count} settled]`;
+}
+
 function shape(...args: Parameters<typeof forest>) {
-  return flattenLineageForest(forest(...args), new Set(), "").map(
-    (row) =>
-      `${"  ".repeat(row.depth)}${row.node.thread.id}${row.node.kind ? `:${row.node.kind}` : ""}`,
+  return flattenLineageForest(forest(...args), new Set(), "").map((row) =>
+    row.type === "thread"
+      ? `${"  ".repeat(row.depth)}${rowId(row)}${row.node.kind ? `:${row.node.kind}` : ""}`
+      : `${"  ".repeat(row.depth)}${rowId(row)}`,
   );
 }
 
@@ -153,7 +161,8 @@ describe("buildLineageForest", () => {
     );
     expect(
       rows.map(
-        (row) => `${"  ".repeat(row.depth)}${row.node.thread.environmentId}/${row.node.thread.id}`,
+        (row) =>
+          `${"  ".repeat(row.depth)}${row.type === "thread" ? row.node.thread.environmentId : ""}/${rowId(row)}`,
       ),
     ).toEqual([
       "env-1/root",
@@ -344,7 +353,7 @@ describe("flattenLineageForest", () => {
 
   it("skips collapsed subtrees", () => {
     const rows = flattenLineageForest(tree, new Set([key("a")]), "");
-    expect(rows.map((row) => [row.node.thread.id, row.expanded])).toEqual([
+    expect(rows.map((row) => [rowId(row), row.expanded])).toEqual([
       ["root", true],
       ["a", false],
       ["b", false],
@@ -354,12 +363,12 @@ describe("flattenLineageForest", () => {
 
   it("filters by title or host and keeps the ancestors of matches", () => {
     const rows = flattenLineageForest(tree, new Set([key("root")]), "needle");
-    expect(rows.map((row) => row.node.thread.id)).toEqual(["root", "a", "a1"]);
+    expect(rows.map((row) => rowId(row))).toEqual(["root", "a", "a1"]);
     const hostOf = (environmentId: EnvironmentId) =>
       environmentId === OTHER_ENV ? "puffin" : "albatross";
-    expect(
-      flattenLineageForest(tree, new Set(), "puff", hostOf).map((row) => row.node.thread.id),
-    ).toEqual(["far"]);
+    expect(flattenLineageForest(tree, new Set(), "puff", hostOf).map((row) => rowId(row))).toEqual([
+      "far",
+    ]);
   });
 });
 
@@ -371,12 +380,12 @@ describe("searching collapsed and settled threads", () => {
       thread("deep", { parent: "done", title: "Deep needle" }),
     ]);
     const collapsed = lineageCollapsedKeys(tree, new Map(), null);
-    expect(flattenLineageForest(tree, collapsed, "").map((row) => row.node.thread.id)).toEqual([
+    expect(flattenLineageForest(tree, collapsed, "").map((row) => rowId(row))).toEqual(["top"]);
+    expect(flattenLineageForest(tree, collapsed, "needle").map((row) => rowId(row))).toEqual([
       "top",
+      "done",
+      "deep",
     ]);
-    expect(
-      flattenLineageForest(tree, collapsed, "needle").map((row) => row.node.thread.id),
-    ).toEqual(["top", "done", "deep"]);
   });
 });
 
@@ -394,13 +403,17 @@ describe("lineageCollapsedKeys", () => {
   const key = (id: string) => lineageKey(ENV, ThreadId.make(id));
   const sorted = (keys: ReadonlySet<string>) => [...keys].toSorted();
 
-  it("collapses top-level and settled threads, except on the path to the current thread", () => {
+  it("collapses top-level and settled threads, except the current thread's ancestors", () => {
     expect(sorted(lineageCollapsedKeys(tree, new Map(), key("one-grandchild")))).toEqual(
       [key("one-done"), key("two")].toSorted(),
     );
     expect(sorted(lineageCollapsedKeys(tree, new Map(), key("one-done-child")))).toEqual([
       key("two"),
     ]);
+    // The current thread itself stays folded.
+    expect(sorted(lineageCollapsedKeys(tree, new Map(), key("one")))).toEqual(
+      [key("one"), key("one-done"), key("two")].toSorted(),
+    );
     expect(sorted(lineageCollapsedKeys(tree, new Map(), key("alone")))).toEqual(
       [key("one"), key("one-done"), key("two")].toSorted(),
     );
@@ -414,9 +427,72 @@ describe("lineageCollapsedKeys", () => {
       [key("two"), true],
       [key("one-child"), false],
     ]);
-    expect(sorted(lineageCollapsedKeys(tree, toggled, key("one")))).toEqual(
+    expect(sorted(lineageCollapsedKeys(tree, toggled, key("one-child")))).toEqual(
       [key("one-child"), key("one-done")].toSorted(),
     );
+  });
+});
+
+describe("settled threads", () => {
+  const tree = forest(
+    [
+      thread("top", { updatedAt: "2026-01-05T00:00:00.000Z" }),
+      thread("live", { parent: "top", status: "running" }),
+      thread("done-1", { parent: "top", status: "settled" }),
+      thread("done-2", { parent: "top", status: "settled" }),
+      thread("done-busy", { parent: "top", status: "settled" }),
+      thread("busy-child", { parent: "done-busy", status: "running" }),
+      thread("done-pinned", {
+        parent: "top",
+        status: "settled",
+        pinnedAt: "2026-01-01T00:00:00.000Z",
+      }),
+      thread("old-1", { status: "settled" }),
+      thread("old-2", { status: "settled" }),
+      thread("lone", { parent: "live", status: "settled" }),
+    ],
+    { sort: "smart" },
+  );
+  const key = (id: string) => lineageKey(ENV, ThreadId.make(id));
+  const ids = (collapsed: ReadonlySet<string>) =>
+    flattenLineageForest(tree, collapsed, "").map(
+      (row) =>
+        `${"  ".repeat(row.depth)}${rowId(row)}${row.expanded ? "" : row.type === "settled" || (row.type === "thread" && row.node.children.length > 0) ? " +" : ""}`,
+    );
+
+  it("fold into one collapsed row after the rest, keeping pinned and still-busy ones out", () => {
+    expect(ids(lineageCollapsedKeys(tree, new Map(), key("live")))).toEqual([
+      "top",
+      "  done-pinned",
+      "  done-busy +",
+      "  live",
+      "    lone",
+      "  [2 settled] +",
+      "[2 settled] +",
+    ]);
+  });
+
+  it("open when the current thread is one of them", () => {
+    expect(ids(lineageCollapsedKeys(tree, new Map(), key("done-2")))).toContain("    done-2");
+  });
+
+  it("open and close by hand", () => {
+    const toggled = new Map([[settledGroupKey(null), true]]);
+    expect(ids(lineageCollapsedKeys(tree, toggled, null)).slice(-3)).toEqual([
+      "[2 settled]",
+      "  old-1",
+      "  old-2",
+    ]);
+    const rows = flattenLineageForest(tree, lineageCollapsedKeys(tree, toggled, null), "");
+    const group = settledGroupKey(null);
+    expect(lineageKeyAction(rows, group, "Enter")).toEqual({ type: "collapse", key: group });
+    expect(lineageKeyAction(rows, key("old-1"), "h")).toEqual({ type: "focus", key: group });
+  });
+
+  it("show one by one in a search", () => {
+    expect(
+      flattenLineageForest(tree, lineageCollapsedKeys(tree, new Map(), null), "old").map(rowId),
+    ).toEqual(["old-1", "old-2"]);
   });
 });
 
