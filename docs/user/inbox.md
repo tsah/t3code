@@ -1,0 +1,82 @@
+# Inbox (fork-only)
+
+One page that lists everything agents and scripts are waiting on you for: decisions, questions, sign-ins and notes. Open it from the **Inbox** button in the sidebar, or at `/inbox`.
+
+- Each machine keeps its own cards. The machine serving the page also shows the cards of every linked machine running the fork.
+- Answering a card sends `[T3 Inbox] <title>: <option>` (plus your comment) to the card's thread as **your** message, not an agent's.
+- Questions an agent asked inside a thread (AskUserQuestion) show as read-only rows under "Questions waiting in threads".
+
+## Keys
+
+| Key            | Does                                   |
+| -------------- | -------------------------------------- |
+| `j` / `k`, ↑/↓ | Next / previous card                   |
+| `1`–`9`        | Pick an option                         |
+| `c`            | Write a comment (`⌘/Ctrl+Enter` sends) |
+| `Enter`        | Send the picked option                 |
+| `s`            | Skip (the thread is told you skipped)  |
+| `d`            | Dismiss (nothing is sent)              |
+| `o`            | Open the card's thread                 |
+| `l`            | Open a login card's approval page      |
+
+## Phone notifications
+
+- Open the server's `https://` address (for example its Tailscale Serve address) in the phone's browser and add it to the home screen. Web push needs https.
+- On the Inbox page, turn on notifications for this device. A test notification arrives at once.
+- Only decision and login cards notify. Cards posted within 3 minutes of each other arrive as one notification ("3 cards waiting").
+- Nothing is sent while an Inbox page is open on any device, or during quiet hours (set on the same page). Held cards notify when quiet hours end.
+- Login codes are never put in a notification.
+
+## Posting from scripts: `t3 inbox`
+
+Every command takes `--base-dir` like other `t3` commands and talks to the running server.
+
+| Command                 | Does                                                                       |
+| ----------------------- | -------------------------------------------------------------------------- |
+| `t3 inbox post`         | Post a card. Prints its id (`--json` prints the card).                     |
+| `t3 inbox get <id>`     | Print the card as JSON.                                                    |
+| `t3 inbox wait <id>`    | Block until the card closes (`--timeout <seconds>`). Prints the answer.    |
+| `t3 inbox update <id>`  | Change `--title`, `--body`, `--login-url`, `--login-code`, `--expires-in`. |
+| `t3 inbox resolve <id>` | Close it as done (`--note`). Use when the thing it waited for happened.    |
+| `t3 inbox expire <id>`  | Close it as expired (`--note`). Use when a login code lapses.              |
+
+`post` flags:
+
+- `--kind decision|question|login|info` and `--title` are required.
+- `--body <markdown>`; `--body -` reads stdin.
+- `--option id:label[:primary|danger][:comment]`, repeat up to 9. `comment` means the user must say why.
+- `--recommend <option id>`, `--link label=url` (repeatable).
+- `--login-url`, `--login-code` for a login card (the url is required).
+- `--answer-to <thread id>`: the thread that receives the answer. Default `$T3CODE_THREAD_ID`, which agent shells have set. `--answer-to none` only records the answer.
+- `--dedupe-key <key>`: an open card with the same key is updated instead of a new one posted (same id back).
+- `--supersedes <card id>`: closes that card as superseded.
+- `--holds-up <thing>` (repeatable): what waits on this card. Cards holding up more sort first.
+- `--expires-in <seconds>`: the card expires by itself.
+
+`wait` exit codes:
+
+| Exit | Card ended as                       |
+| ---- | ----------------------------------- |
+| 0    | answered or resolved                |
+| 3    | skipped or dismissed                |
+| 4    | expired or superseded               |
+| 5    | still open when `--timeout` ran out |
+| 1    | error (unknown card, server down)   |
+
+### Login script example
+
+```sh
+id=$(t3 inbox post --kind login --title "AWS prod sign-in" \
+  --login-url "$VERIFY_URL" --login-code "$USER_CODE" \
+  --expires-in "$CODE_TTL" --dedupe-key aws-login --answer-to none)
+# when the code refreshes:
+t3 inbox update "$id" --login-code "$NEW_CODE" --expires-in "$CODE_TTL"
+# when sign-in succeeds:
+t3 inbox resolve "$id" --note "Signed in"
+# when the code lapses unused:
+t3 inbox expire "$id"
+```
+
+## For agents: MCP tools
+
+`t3_inbox_post`, `t3_inbox_update`, `t3_inbox_resolve`, `t3_inbox_get` and `t3_inbox_list` take the same fields as the CLI. `answerTo` defaults to the calling thread. A thread sees only its own cards. Linked machines cannot post or answer through these tools; answers come only from the page.

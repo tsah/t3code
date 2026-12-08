@@ -1,0 +1,257 @@
+import * as Schema from "effect/Schema";
+import * as Rpc from "effect/rpc/Rpc";
+
+import { EnvironmentAuthorizationError } from "./auth.ts";
+import { EnvironmentId, IsoDateTime, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+
+/**
+ * Fork-only: Inbox cards that need the user, posted by agents (`t3_inbox_*`) and scripts
+ * (`t3 inbox`). `decision`/`question` take an option or comment, `login` carries a sign-in link
+ * and code, `info` is only read. Only `decision` and `login` cards send a push.
+ */
+export const ForkInboxKind = Schema.Literals(["decision", "question", "login", "info"]);
+export type ForkInboxKind = typeof ForkInboxKind.Type;
+
+/**
+ * `answered`/`skipped`/`dismissed`: the user closed it from the Inbox. `resolved`: its poster
+ * closed it (a login that went through). `expired`: its time ran out or its poster expired it.
+ * `superseded`: a newer card replaced it.
+ */
+export const ForkInboxStatus = Schema.Literals([
+  "open",
+  "answered",
+  "skipped",
+  "dismissed",
+  "resolved",
+  "expired",
+  "superseded",
+]);
+export type ForkInboxStatus = typeof ForkInboxStatus.Type;
+
+export const ForkInboxOptionStyle = Schema.Literals(["default", "primary", "danger"]);
+export type ForkInboxOptionStyle = typeof ForkInboxOptionStyle.Type;
+
+export const ForkInboxOption = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  label: TrimmedNonEmptyString,
+  style: ForkInboxOptionStyle,
+  /** The user must type a comment to pick it, as for "Reject with comment". */
+  requiresComment: Schema.Boolean,
+});
+export type ForkInboxOption = typeof ForkInboxOption.Type;
+
+export const ForkInboxLink = Schema.Struct({
+  label: TrimmedNonEmptyString,
+  url: TrimmedNonEmptyString,
+});
+export type ForkInboxLink = typeof ForkInboxLink.Type;
+
+/** A sign-in the user approves elsewhere. Never sent in a push or over MCP to other threads. */
+export const ForkInboxLogin = Schema.Struct({
+  url: TrimmedNonEmptyString,
+  code: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type ForkInboxLogin = typeof ForkInboxLogin.Type;
+
+export const ForkInboxResolution = Schema.Struct({
+  /** The option picked; null for a skip, a dismissal, a comment alone, or a poster's close. */
+  optionId: Schema.NullOr(Schema.String),
+  optionLabel: Schema.NullOr(Schema.String),
+  comment: Schema.NullOr(Schema.String),
+  /** `user`: from the Inbox. `poster`: the agent or script that posted it. `server`: expiry. */
+  by: Schema.Literals(["user", "poster", "server"]),
+  resolvedAt: IsoDateTime,
+  /** Whether the answer went to `answerToThreadId` as the user's message. */
+  delivery: Schema.Literals(["sent", "none"]),
+});
+export type ForkInboxResolution = typeof ForkInboxResolution.Type;
+
+export const ForkInboxItem = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  kind: ForkInboxKind,
+  status: ForkInboxStatus,
+  title: TrimmedNonEmptyString,
+  /** Markdown. */
+  body: Schema.String,
+  options: Schema.Array(ForkInboxOption),
+  /** The option id the poster recommends. */
+  recommendation: Schema.NullOr(Schema.String),
+  links: Schema.Array(ForkInboxLink),
+  login: Schema.NullOr(ForkInboxLogin),
+  /** The thread that posted it; null for a script outside any thread. */
+  sourceThreadId: Schema.NullOr(ThreadId),
+  /** Where the user's answer goes as the user's own message; null to only record it. */
+  answerToThreadId: Schema.NullOr(ThreadId),
+  dedupeKey: Schema.NullOr(Schema.String),
+  /** The card this one replaced. */
+  supersedes: Schema.NullOr(Schema.String),
+  /** What waits on this card, most important first. More waiting sorts it earlier. */
+  holdsUp: Schema.Array(Schema.String),
+  expiresAt: Schema.NullOr(IsoDateTime),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+  resolution: Schema.NullOr(ForkInboxResolution),
+});
+export type ForkInboxItem = typeof ForkInboxItem.Type;
+
+/** A card as the user's app lists it: with the environment it lives on. */
+export const ForkInboxEntry = Schema.Struct({
+  environmentId: EnvironmentId,
+  environmentLabel: Schema.String,
+  item: ForkInboxItem,
+});
+export type ForkInboxEntry = typeof ForkInboxEntry.Type;
+
+export const ForkInboxOptionInput = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  label: TrimmedNonEmptyString,
+  style: Schema.optional(ForkInboxOptionStyle),
+  requiresComment: Schema.optional(Schema.Boolean),
+});
+export type ForkInboxOptionInput = typeof ForkInboxOptionInput.Type;
+
+/** What an agent or script posts. */
+export const ForkInboxPostInput = Schema.Struct({
+  kind: ForkInboxKind,
+  title: TrimmedNonEmptyString,
+  body: Schema.optional(Schema.String),
+  options: Schema.optional(Schema.Array(ForkInboxOptionInput)),
+  recommendation: Schema.optional(Schema.String),
+  links: Schema.optional(Schema.Array(ForkInboxLink)),
+  login: Schema.optional(ForkInboxLogin),
+  /** Defaults to the posting thread. Must be a thread on this environment. */
+  answerTo: Schema.optional(Schema.NullOr(ThreadId)),
+  /** An open card with the same key is updated instead of a new one posted. */
+  dedupeKey: Schema.optional(TrimmedNonEmptyString),
+  /** A card id this one replaces; that card closes as `superseded`. */
+  supersedes: Schema.optional(TrimmedNonEmptyString),
+  holdsUp: Schema.optional(Schema.Array(Schema.String)),
+  expiresAt: Schema.optional(IsoDateTime),
+});
+export type ForkInboxPostInput = typeof ForkInboxPostInput.Type;
+
+/** Changes to an open card; omitted fields stay. */
+export const ForkInboxUpdateInput = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  title: Schema.optional(TrimmedNonEmptyString),
+  body: Schema.optional(Schema.String),
+  options: Schema.optional(Schema.Array(ForkInboxOptionInput)),
+  recommendation: Schema.optional(Schema.NullOr(Schema.String)),
+  links: Schema.optional(Schema.Array(ForkInboxLink)),
+  login: Schema.optional(Schema.NullOr(ForkInboxLogin)),
+  holdsUp: Schema.optional(Schema.Array(Schema.String)),
+  expiresAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+});
+export type ForkInboxUpdateInput = typeof ForkInboxUpdateInput.Type;
+
+/** The user's answer from the Inbox. */
+export const ForkInboxAnswerAction = Schema.Literals(["answer", "skip", "dismiss"]);
+export type ForkInboxAnswerAction = typeof ForkInboxAnswerAction.Type;
+
+export const ForkInboxAnswerInput = Schema.Struct({
+  environmentId: EnvironmentId,
+  id: TrimmedNonEmptyString,
+  action: ForkInboxAnswerAction,
+  optionId: Schema.optional(Schema.String),
+  comment: Schema.optional(Schema.String),
+});
+export type ForkInboxAnswerInput = typeof ForkInboxAnswerInput.Type;
+
+export class ForkInboxRefusedError extends Schema.TaggedError<ForkInboxRefusedError>()(
+  "ForkInboxRefusedError",
+  {
+    reason: Schema.Literals([
+      "not_found",
+      "closed",
+      "invalid",
+      "unreachable",
+      "delivery_failed",
+      "unavailable",
+    ]),
+    message: Schema.String,
+  },
+) {}
+
+export const ForkInboxQuietHours = Schema.Struct({
+  enabled: Schema.Boolean,
+  /** `HH:MM` in the server's local time. */
+  start: Schema.String,
+  end: Schema.String,
+});
+export type ForkInboxQuietHours = typeof ForkInboxQuietHours.Type;
+
+export const ForkInboxPushSettings = Schema.Struct({
+  quietHours: ForkInboxQuietHours,
+});
+export type ForkInboxPushSettings = typeof ForkInboxPushSettings.Type;
+
+export const ForkInboxPushSubscription = Schema.Struct({
+  endpoint: TrimmedNonEmptyString,
+  keys: Schema.Struct({ p256dh: TrimmedNonEmptyString, auth: TrimmedNonEmptyString }),
+});
+export type ForkInboxPushSubscription = typeof ForkInboxPushSubscription.Type;
+
+/** How an environment serves its own cards to the environment linked to it. */
+export const FORK_INBOX_LINK_ITEMS_ROUTE = "/api/fork/inbox/link/items";
+export const FORK_INBOX_LINK_ANSWER_ROUTE = "/api/fork/inbox/link/answer";
+
+export const FORK_INBOX_LIST_METHOD = "fork.inbox.list";
+export const FORK_INBOX_ANSWER_METHOD = "fork.inbox.answer";
+export const FORK_INBOX_PUSH_CONFIG_METHOD = "fork.inbox.pushConfig";
+export const FORK_INBOX_PUSH_SUBSCRIBE_METHOD = "fork.inbox.pushSubscribe";
+export const FORK_INBOX_PUSH_UNSUBSCRIBE_METHOD = "fork.inbox.pushUnsubscribe";
+export const FORK_INBOX_PUSH_SETTINGS_METHOD = "fork.inbox.pushSettings";
+export const FORK_INBOX_PRESENCE_METHOD = "fork.inbox.presence";
+
+/** Open cards here and on every linked environment, plus the last day's closed ones. */
+export const WsForkInboxListRpc = Rpc.make(FORK_INBOX_LIST_METHOD, {
+  payload: Schema.Struct({}),
+  success: Schema.Struct({
+    entries: Schema.Array(ForkInboxEntry),
+    /** Linked environments whose cards could not be read, by label. */
+    unreachable: Schema.Array(Schema.String),
+  }),
+  error: EnvironmentAuthorizationError,
+});
+
+export const WsForkInboxAnswerRpc = Rpc.make(FORK_INBOX_ANSWER_METHOD, {
+  payload: ForkInboxAnswerInput,
+  success: Schema.Struct({ item: ForkInboxItem }),
+  error: Schema.Union([EnvironmentAuthorizationError, ForkInboxRefusedError]),
+});
+
+export const WsForkInboxPushConfigRpc = Rpc.make(FORK_INBOX_PUSH_CONFIG_METHOD, {
+  payload: Schema.Struct({}),
+  success: Schema.Struct({
+    /** The VAPID public key, base64url, for `PushManager.subscribe`. */
+    publicKey: Schema.String,
+    settings: ForkInboxPushSettings,
+    subscriptions: Schema.Int,
+  }),
+  error: EnvironmentAuthorizationError,
+});
+
+export const WsForkInboxPushSubscribeRpc = Rpc.make(FORK_INBOX_PUSH_SUBSCRIBE_METHOD, {
+  payload: Schema.Struct({ subscription: ForkInboxPushSubscription, label: Schema.String }),
+  success: Schema.Struct({}),
+  error: EnvironmentAuthorizationError,
+});
+
+export const WsForkInboxPushUnsubscribeRpc = Rpc.make(FORK_INBOX_PUSH_UNSUBSCRIBE_METHOD, {
+  payload: Schema.Struct({ endpoint: Schema.String }),
+  success: Schema.Struct({}),
+  error: EnvironmentAuthorizationError,
+});
+
+export const WsForkInboxPushSettingsRpc = Rpc.make(FORK_INBOX_PUSH_SETTINGS_METHOD, {
+  payload: ForkInboxPushSettings,
+  success: ForkInboxPushSettings,
+  error: EnvironmentAuthorizationError,
+});
+
+/** The Inbox page is open on some device: hold notifications while it is. */
+export const WsForkInboxPresenceRpc = Rpc.make(FORK_INBOX_PRESENCE_METHOD, {
+  payload: Schema.Struct({}),
+  success: Schema.Struct({}),
+  error: EnvironmentAuthorizationError,
+});

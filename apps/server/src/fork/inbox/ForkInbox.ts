@@ -1,0 +1,262 @@
+/**
+ * Fork-only: the Inbox across environments. This environment's cards come from its store; each
+ * linked environment's come over the link (`ForkInboxLinkHttp` there). An answer goes to the
+ * environment that holds the card, which sends it to the answering thread as the user's message.
+ */
+import {
+  CommandId,
+  type EnvironmentId,
+  FORK_INBOX_LINK_ANSWER_ROUTE,
+  FORK_INBOX_LINK_ITEMS_ROUTE,
+  type ForkInboxAnswerAction,
+  type ForkInboxEntry,
+  ForkInboxItem,
+  ForkInboxRefusedError,
+  MessageId,
+} from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
+import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
+import * as PeerLinks from "../../peer/PeerLinks.ts";
+import { ForkInboxStore } from "./ForkInboxStore.ts";
+import { answerMessageText, compareEntries, isoAt } from "./inboxLogic.ts";
+
+const PEER_TIMEOUT_MS = 5_000;
+
+const refused = (reason: ForkInboxRefusedError["reason"], message: string) =>
+  new ForkInboxRefusedError({ reason, message });
+
+const unavailable = refused("unavailable", "The Inbox is not available on this server.");
+
+export const storeOrFail = Effect.serviceOption(ForkInboxStore).pipe(
+  Effect.flatMap((store) =>
+    store._tag === "Some" ? Effect.succeed(store.value) : Effect.fail(unavailable),
+  ),
+);
+
+const decodePeerItems = Schema.decodeUnknownOption(
+  Schema.Struct({ items: Schema.Array(ForkInboxItem) }),
+);
+const decodePeerAnswer = Schema.decodeUnknownOption(Schema.Struct({ item: ForkInboxItem }));
+const decodePeerRefusal = Schema.decodeUnknownOption(
+  Schema.Struct({
+    reason: ForkInboxRefusedError.fields.reason,
+    message: Schema.String,
+  }),
+);
+
+export interface AnswerInput {
+  readonly id: string;
+  readonly action: ForkInboxAnswerAction;
+  readonly optionId?: string | undefined;
+  readonly comment?: string | undefined;
+}
+
+/**
+ * Closes a card on this environment with the user's answer and, for an answer or a skip, sends
+ * it to the card's answering thread as the user's own message. If that send fails, the card
+ * opens again so the user can retry.
+ */
+export const answerLocal = Effect.fn("ForkInbox.answerLocal")(function* (input: AnswerInput) {
+  const store = yield* storeOrFail;
+  const item = yield* store.get(input.id).pipe(Effect.orDie);
+  if (item === null) return yield* refused("not_found", `No Inbox card ${input.id} here.`);
+  if (item.status !== "open") {
+    return yield* refused("closed", `This card is already ${item.status}.`);
+  }
+  const comment = input.comment?.trim() ? input.comment.trim() : null;
+  let option = null as (typeof item.options)[number] | null;
+  if (input.action === "answer") {
+    if (input.optionId !== undefined) {
+      option = item.options.find((candidate) => candidate.id === input.optionId) ?? null;
+      if (option === null) return yield* refused("invalid", "That option is not on this card.");
+      if (option.requiresComment && comment === null) {
+        return yield* refused("invalid", `"${option.label}" needs a comment.`);
+      }
+    } else if (comment === null) {
+      return yield* refused("invalid", "Pick an option or write a comment.");
+    }
+  }
+  const delivers = input.action !== "dismiss" && item.answerToThreadId !== null;
+  const at = isoAt(yield* Clock.currentTimeMillis);
+  const closedItem = yield* store
+    .close({
+      id: item.id,
+      status:
+        input.action === "answer" ? "answered" : input.action === "skip" ? "skipped" : "dismissed",
+      resolution: {
+        optionId: option?.id ?? null,
+        optionLabel: option?.label ?? null,
+        comment,
+        by: "user",
+        resolvedAt: at,
+        delivery: delivers ? "sent" : "none",
+      },
+    })
+    .pipe(
+      Effect.catchTags({
+        ForkInboxInputError: (error) =>
+          Effect.fail(
+            refused(error.reason === "not_found" ? "not_found" : "closed", error.message),
+          ),
+        ForkInboxStoreError: Effect.die,
+      }),
+    );
+  if (!delivers || item.answerToThreadId === null || input.action === "dismiss") return closedItem;
+
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const threadId = item.answerToThreadId;
+  const deliveryFailed = (message: string) =>
+    store
+      .reopen(item.id)
+      .pipe(Effect.orDie, Effect.andThen(Effect.fail(refused("delivery_failed", message))));
+  const shell = yield* threads.getThreadShell(threadId).pipe(Effect.option);
+  if (shell._tag === "None" || shell.value === null || shell.value.deletedAt !== null) {
+    return yield* deliveryFailed("The thread this card answers to is gone.");
+  }
+  // Ids come from the card, so a repeated answer replays instead of sending twice.
+  const messageId = MessageId.make(`fork-inbox:${item.id}`);
+  const sent = yield* threads
+    .sendToThread({
+      projectId: shell.value.projectId,
+      commandId: CommandId.make(`fork-inbox:${item.id}`),
+      threadId,
+      messageId,
+      text: answerMessageText({
+        item,
+        action: input.action === "skip" ? "skip" : "answer",
+        option,
+        comment,
+      }),
+      attachments: [],
+      mode: "auto",
+      // The user's own click: counted as the user's order, as the composer's send is.
+      createdBy: "user",
+      creationSource: "web",
+    })
+    .pipe(Effect.result);
+  if (sent._tag === "Failure") {
+    yield* Effect.logWarning("fork.inbox.delivery-failed", { id: item.id, error: sent.failure });
+    return yield* deliveryFailed("Sending the answer to its thread failed; try again.");
+  }
+  return closedItem;
+});
+
+interface Peer {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+}
+
+/** The linked environments to ask, skipping expired links. Empty when links are off. */
+const peers = Effect.gen(function* () {
+  const links = yield* Effect.serviceOption(PeerLinks.PeerLinks);
+  if (links._tag === "None") return [] as ReadonlyArray<Peer>;
+  if (!(yield* links.value.enabled)) return [] as ReadonlyArray<Peer>;
+  const names = yield* links.value.names.pipe(Effect.orElseSucceed(() => []));
+  return names.map((name) => ({ environmentId: name.environmentId, label: name.label }));
+});
+
+const peerRequest = Effect.fn("ForkInbox.peerRequest")(function* (
+  environmentId: EnvironmentId,
+  route: string,
+  init: { readonly method: "GET" | "POST"; readonly body?: unknown },
+) {
+  const links = yield* Effect.serviceOption(PeerLinks.PeerLinks);
+  if (links._tag === "None") return yield* Effect.fail("no_links" as const);
+  const resolved = yield* links.value
+    .resolve(environmentId)
+    .pipe(Effect.mapError(() => "unreachable" as const));
+  return yield* Effect.tryPromise({
+    try: async () => {
+      const response = await fetch(`${resolved.url}${route}`, {
+        method: init.method,
+        headers: {
+          authorization: `Bearer ${resolved.token}`,
+          ...(init.body === undefined ? {} : { "content-type": "application/json" }),
+        },
+        ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+        signal: AbortSignal.timeout(PEER_TIMEOUT_MS),
+      });
+      const json: unknown = await response.json().catch(() => null);
+      return { status: response.status, json };
+    },
+    catch: () => "unreachable" as const,
+  });
+});
+
+/** This environment's cards and every linked environment's, sorted for review. */
+export const listEntries = Effect.gen(function* () {
+  const store = yield* storeOrFail;
+  const environment = yield* ServerEnvironment.ServerEnvironment;
+  const descriptor = yield* environment.getDescriptor;
+  const local = yield* store.list.pipe(Effect.orDie);
+  const entries: Array<ForkInboxEntry> = local.map((item) => ({
+    environmentId: descriptor.environmentId,
+    environmentLabel: descriptor.label,
+    item,
+  }));
+  const unreachable: Array<string> = [];
+  const remote = yield* Effect.forEach(
+    yield* peers,
+    (peer) =>
+      peerRequest(peer.environmentId, FORK_INBOX_LINK_ITEMS_ROUTE, { method: "GET" }).pipe(
+        Effect.map((response) => ({ peer, response: Option.some(response) })),
+        Effect.orElseSucceed(() => ({ peer, response: Option.none() })),
+      ),
+    { concurrency: "unbounded" },
+  );
+  for (const { peer, response } of remote) {
+    if (Option.isNone(response)) {
+      unreachable.push(peer.label);
+      continue;
+    }
+    // 404: the peer runs a build without the Inbox (upstream T3 Code); it has no cards.
+    if (response.value.status === 404) continue;
+    const decoded = response.value.status === 200 ? decodePeerItems(response.value.json) : null;
+    if (decoded === null || decoded._tag === "None") {
+      unreachable.push(peer.label);
+      continue;
+    }
+    for (const item of decoded.value.items) {
+      entries.push({ environmentId: peer.environmentId, environmentLabel: peer.label, item });
+    }
+  }
+  entries.sort(compareEntries);
+  return { entries, unreachable };
+}).pipe(Effect.withSpan("ForkInbox.listEntries"));
+
+/** Body of `fork.inbox.answer`: answers here, or on the linked environment holding the card. */
+export const answerForRpc = Effect.fn("ForkInbox.answerForRpc")(function* (
+  input: AnswerInput & { readonly environmentId: EnvironmentId },
+) {
+  const environment = yield* ServerEnvironment.ServerEnvironment;
+  const here = yield* environment.getEnvironmentId;
+  if (input.environmentId === here) return { item: yield* answerLocal(input) };
+  const response = yield* peerRequest(input.environmentId, FORK_INBOX_LINK_ANSWER_ROUTE, {
+    method: "POST",
+    body: {
+      id: input.id,
+      action: input.action,
+      ...(input.optionId === undefined ? {} : { optionId: input.optionId }),
+      ...(input.comment === undefined ? {} : { comment: input.comment }),
+    },
+  }).pipe(
+    Effect.mapError(() =>
+      refused("unreachable", "The machine holding this card did not answer. Try again."),
+    ),
+  );
+  if (response.status === 200) {
+    const decoded = decodePeerAnswer(response.json);
+    if (decoded._tag === "Some") return { item: decoded.value.item };
+  }
+  const refusal = decodePeerRefusal(response.json);
+  if (refusal._tag === "Some") return yield* refused(refusal.value.reason, refusal.value.message);
+  return yield* refused(
+    "unreachable",
+    `The machine holding this card refused (${response.status}).`,
+  );
+});

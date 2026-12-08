@@ -40,6 +40,13 @@ const RPC_AGGREGATES = {
   [WS_METHODS.forkThreadLinksList]: "fork", // Fork-only
   [WS_METHODS.forkThreadLinksAttach]: "fork", // Fork-only
   [WS_METHODS.forkThreadLinksDetach]: "fork", // Fork-only
+  [WS_METHODS.forkInboxList]: "fork", // Fork-only
+  [WS_METHODS.forkInboxAnswer]: "fork", // Fork-only
+  [WS_METHODS.forkInboxPushConfig]: "fork", // Fork-only
+  [WS_METHODS.forkInboxPushSubscribe]: "fork", // Fork-only
+  [WS_METHODS.forkInboxPushUnsubscribe]: "fork", // Fork-only
+  [WS_METHODS.forkInboxPushSettings]: "fork", // Fork-only
+  [WS_METHODS.forkInboxPresence]: "fork", // Fork-only
   [WS_METHODS.serverGetConfig]: "server",
   [WS_METHODS.serverGetNpmRelease]: "server",
   [WS_METHODS.serverRefreshProviders]: "server",

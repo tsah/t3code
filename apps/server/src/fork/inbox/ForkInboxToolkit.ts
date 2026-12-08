@@ -1,0 +1,244 @@
+/**
+ * Fork-only: MCP tools that post and manage Inbox cards on this environment. Agents call them;
+ * the `t3 inbox` CLI calls them for scripts. Nothing here answers a card: only the user's app
+ * does, over the `fork.inbox.answer` RPC.
+ */
+import {
+  ForkInboxItem,
+  ForkInboxLink,
+  ForkInboxLogin,
+  ForkInboxPostInput,
+  ForkInboxUpdateInput,
+  OrchestratorMcpFailure,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts";
+import { Tool, Toolkit } from "effect/ai";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
+import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
+import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
+import { type ForkInboxInputError, ForkInboxStore } from "./ForkInboxStore.ts";
+import { isoAt } from "./inboxLogic.ts";
+
+const shared = {
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+  ],
+};
+
+const fail = (code: OrchestratorMcpFailure["code"], message: string) =>
+  new OrchestratorMcpFailure({ code, message });
+
+const OptionParam = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  label: TrimmedNonEmptyString,
+  style: Schema.optional(Schema.Literals(["default", "primary", "danger"])),
+  requiresComment: Schema.optional(Schema.Boolean),
+});
+
+const InboxPostTool = Tool.make("t3_inbox_post", {
+  ...shared,
+  description:
+    "Post a card to the user's Inbox for something only the user can decide or do. kind: decision (pick an option), question, login (sign-in link and code), info (FYI, no push). The user's pick comes back to `answerTo` (default: this thread) as the user's own message: `[T3 Inbox] <title>: <option label>`, their comment, then `(Inbox card <id> · option: <id>)`. An open card with the same `dedupeKey` is updated instead. Returns the card; check it later with t3_inbox_get.",
+  parameters: Schema.Struct({
+    kind: ForkInboxPostInput.fields.kind,
+    title: TrimmedNonEmptyString,
+    body: Schema.optional(Schema.String).annotate({ description: "Markdown." }),
+    options: Schema.optional(Schema.Array(OptionParam)).annotate({
+      description: "Up to 9. `requiresComment` makes the user type why, as for a rejection.",
+    }),
+    recommendation: Schema.optional(Schema.String).annotate({ description: "An option id." }),
+    links: Schema.optional(Schema.Array(ForkInboxLink)),
+    login: Schema.optional(ForkInboxLogin),
+    answerTo: Schema.optional(Schema.NullOr(ThreadId)).annotate({
+      description:
+        "The thread on this environment that does the work and gets the answer; null records it only.",
+    }),
+    dedupeKey: Schema.optional(TrimmedNonEmptyString),
+    supersedes: Schema.optional(TrimmedNonEmptyString).annotate({
+      description: "A card id this replaces.",
+    }),
+    holdsUp: Schema.optional(Schema.Array(Schema.String)).annotate({
+      description: "What waits on this card; more sorts it earlier.",
+    }),
+    expiresAt: Schema.optional(Schema.String).annotate({ description: "ISO date-time." }),
+    postedFrom: Schema.optional(ThreadId).annotate({
+      description: "For scripts outside a thread: the thread they run for. Ignored from a thread.",
+    }),
+  }),
+  success: Schema.Struct({ item: ForkInboxItem }),
+})
+  .annotate(Tool.Title, "Post an Inbox card")
+  .annotate(Tool.Destructive, false);
+
+const InboxUpdateTool = Tool.make("t3_inbox_update", {
+  ...shared,
+  description: "Change an open Inbox card this thread posted or answers to. Omitted fields stay.",
+  parameters: ForkInboxUpdateInput,
+  success: Schema.Struct({ item: ForkInboxItem }),
+})
+  .annotate(Tool.Title, "Update an Inbox card")
+  .annotate(Tool.Destructive, false);
+
+const InboxResolveTool = Tool.make("t3_inbox_resolve", {
+  ...shared,
+  description:
+    "Close an open Inbox card yourself: `resolved` when it no longer needs the user (the login went through, the question settled), `expired` when its time ran out. Nothing is sent to any thread.",
+  parameters: Schema.Struct({
+    id: TrimmedNonEmptyString,
+    outcome: Schema.Literals(["resolved", "expired"]),
+    note: Schema.optional(Schema.String),
+  }),
+  success: Schema.Struct({ item: ForkInboxItem }),
+})
+  .annotate(Tool.Title, "Close an Inbox card")
+  .annotate(Tool.Destructive, false);
+
+const InboxGetTool = Tool.make("t3_inbox_get", {
+  ...shared,
+  description:
+    "Read one Inbox card: `status` (open, answered, skipped, dismissed, resolved, expired, superseded) and the user's `resolution`.",
+  parameters: Schema.Struct({ id: TrimmedNonEmptyString }),
+  success: Schema.Struct({ item: ForkInboxItem }),
+})
+  .annotate(Tool.Title, "Read an Inbox card")
+  .annotate(Tool.Readonly, true);
+
+const InboxListTool = Tool.make("t3_inbox_list", {
+  ...shared,
+  description:
+    "This thread's Inbox cards (posted by it or answering to it): open ones, and those closed in the last day.",
+  parameters: Schema.Struct({ openOnly: Schema.optional(Schema.Boolean) }),
+  success: Schema.Struct({ items: Schema.Array(ForkInboxItem) }),
+})
+  .annotate(Tool.Title, "List Inbox cards")
+  .annotate(Tool.Readonly, true);
+
+export const ForkInboxToolkit = Toolkit.make(
+  InboxPostTool,
+  InboxUpdateTool,
+  InboxResolveTool,
+  InboxGetTool,
+  InboxListTool,
+);
+
+const store = Effect.serviceOption(ForkInboxStore).pipe(
+  Effect.flatMap((service) =>
+    service._tag === "Some"
+      ? Effect.succeed(service.value)
+      : Effect.fail(fail("orchestration_error", "The Inbox is not available on this server.")),
+  ),
+);
+
+const fromStore = (error: ForkInboxInputError | { readonly _tag: "ForkInboxStoreError" }) =>
+  error._tag === "ForkInboxInputError"
+    ? fail(error.reason === "invalid" ? "invalid_request" : "task_not_found", error.message)
+    : fail("orchestration_error", "The Inbox store failed.");
+
+/**
+ * Who is calling. Another environment's link may not touch this Inbox: its cards belong to the
+ * agents and scripts here, and the user answers them from the app.
+ */
+const caller = McpInvocationContext.McpInvocationContext.pipe(
+  Effect.flatMap((scope) =>
+    scope.client?.linked === true
+      ? Effect.fail(fail("capability_denied", "The Inbox takes cards from this machine only."))
+      : Effect.succeed({ threadId: scope.thread?.threadId ?? null }),
+  ),
+);
+
+/** A thread may see and change only its own cards; a client such as the CLI may see all. */
+const mine = (item: ForkInboxItem, threadId: ThreadId | null) =>
+  threadId === null || item.sourceThreadId === threadId || item.answerToThreadId === threadId;
+
+const ownedItem = Effect.fn("ForkInboxToolkit.ownedItem")(function* (id: string) {
+  const who = yield* caller;
+  const inbox = yield* store;
+  const item = yield* inbox.get(id).pipe(Effect.mapError(fromStore));
+  if (item === null || !mine(item, who.threadId)) {
+    return yield* fail("task_not_found", `No Inbox card ${id} for this thread.`);
+  }
+  return item;
+});
+
+const existingThread = Effect.fn("ForkInboxToolkit.existingThread")(function* (threadId: ThreadId) {
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const shell = yield* threads
+    .getThreadShell(threadId)
+    .pipe(Effect.mapError(() => fail("orchestration_error", "Reading threads failed.")));
+  if (shell === null || shell.deletedAt !== null) {
+    return yield* fail(
+      "thread_not_found",
+      `Thread ${threadId} is not on this environment, so it cannot get the answer.`,
+    );
+  }
+  return threadId;
+});
+
+export const layer = McpToolAccess.toLayer(ForkInboxToolkit, {
+  t3_inbox_post: McpToolAccess.writesWithCapability((input) =>
+    Effect.gen(function* () {
+      const who = yield* caller;
+      const source = who.threadId ?? input.postedFrom ?? null;
+      const answerTarget = input.answerTo === undefined ? source : input.answerTo;
+      const answerToThreadId = answerTarget === null ? null : yield* existingThread(answerTarget);
+      const inbox = yield* store;
+      const { postedFrom: _postedFrom, ...post } = input;
+      const item = yield* inbox
+        .post({ post, sourceThreadId: source, answerToThreadId })
+        .pipe(Effect.mapError(fromStore));
+      return { item };
+    }),
+  ),
+  t3_inbox_update: McpToolAccess.writesWithCapability((input) =>
+    Effect.gen(function* () {
+      yield* ownedItem(input.id);
+      const inbox = yield* store;
+      return { item: yield* inbox.update(input).pipe(Effect.mapError(fromStore)) };
+    }),
+  ),
+  t3_inbox_resolve: McpToolAccess.writesWithCapability((input) =>
+    Effect.gen(function* () {
+      yield* ownedItem(input.id);
+      const inbox = yield* store;
+      const at = isoAt(yield* Clock.currentTimeMillis);
+      const item = yield* inbox
+        .close({
+          id: input.id,
+          status: input.outcome,
+          resolution: {
+            optionId: null,
+            optionLabel: null,
+            comment: input.note?.trim() ? input.note.trim() : null,
+            by: "poster",
+            resolvedAt: at,
+            delivery: "none",
+          },
+        })
+        .pipe(Effect.mapError(fromStore));
+      return { item };
+    }),
+  ),
+  t3_inbox_get: McpToolAccess.reads((input) =>
+    ownedItem(input.id).pipe(Effect.map((item) => ({ item }))),
+  ),
+  t3_inbox_list: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      const who = yield* caller;
+      const inbox = yield* store;
+      const items = yield* inbox.list.pipe(Effect.mapError(fromStore));
+      return {
+        items: items.filter(
+          (item) => mine(item, who.threadId) && (input.openOnly !== true || item.status === "open"),
+        ),
+      };
+    }),
+  ),
+});

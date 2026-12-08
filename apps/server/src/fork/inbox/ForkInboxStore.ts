@@ -1,0 +1,434 @@
+/**
+ * Fork-only: this environment's Inbox cards and Inbox push state, in tables created on first use
+ * (not numbered migrations, so upstream's numbers never collide with the fork's).
+ */
+import {
+  ForkInboxItem,
+  type ForkInboxPostInput,
+  type ForkInboxPushSettings,
+  type ForkInboxPushSubscription,
+  type ForkInboxResolution,
+  type ForkInboxStatus,
+  type ForkInboxUpdateInput,
+  type ThreadId,
+} from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import {
+  applyUpdate,
+  cardFromPost,
+  CLOSED_VISIBLE_MS,
+  InboxInputError,
+  isExpired,
+  isoAt,
+  repostOnto,
+} from "./inboxLogic.ts";
+
+export class ForkInboxStoreError extends Schema.TaggedError<ForkInboxStoreError>()(
+  "ForkInboxStoreError",
+  { cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "The Inbox store failed.";
+  }
+}
+
+/** A post, update or close the rules refused; `message` says why, for the agent or script. */
+export class ForkInboxInputError extends Schema.TaggedError<ForkInboxInputError>()(
+  "ForkInboxInputError",
+  {
+    reason: Schema.Literals(["invalid", "not_found", "closed"]),
+    message: Schema.String,
+  },
+) {}
+
+export interface StoredPushSubscription extends ForkInboxPushSubscription {
+  readonly label: string;
+}
+
+export const DEFAULT_PUSH_SETTINGS: ForkInboxPushSettings = {
+  quietHours: { enabled: false, start: "22:00", end: "08:00" },
+};
+
+type StoreError = ForkInboxStoreError;
+type InputError = ForkInboxInputError;
+
+export class ForkInboxStore extends Context.Service<
+  ForkInboxStore,
+  {
+    /** Posts a card, or updates the open card with the same dedupe key. */
+    readonly post: (input: {
+      readonly post: ForkInboxPostInput;
+      readonly sourceThreadId: ThreadId | null;
+      readonly answerToThreadId: ThreadId | null;
+    }) => Effect.Effect<ForkInboxItem, StoreError | InputError>;
+    readonly update: (
+      input: ForkInboxUpdateInput,
+    ) => Effect.Effect<ForkInboxItem, StoreError | InputError>;
+    /** Closes an open card. Refuses a closed one, so two answers never both count. */
+    readonly close: (input: {
+      readonly id: string;
+      readonly status: Exclude<ForkInboxStatus, "open">;
+      readonly resolution: ForkInboxResolution;
+    }) => Effect.Effect<ForkInboxItem, StoreError | InputError>;
+    /** Opens a card again after its answer could not be delivered. */
+    readonly reopen: (id: string) => Effect.Effect<void, StoreError>;
+    readonly get: (id: string) => Effect.Effect<ForkInboxItem | null, StoreError>;
+    /** Open cards and those closed in the last day, after closing any that expired. */
+    readonly list: Effect.Effect<ReadonlyArray<ForkInboxItem>, StoreError>;
+    readonly pushSettings: Effect.Effect<ForkInboxPushSettings, StoreError>;
+    readonly setPushSettings: (
+      settings: ForkInboxPushSettings,
+    ) => Effect.Effect<ForkInboxPushSettings, StoreError>;
+    /** The VAPID key pair as a private JWK, created on first use. */
+    readonly vapidKey: (
+      create: () => Record<string, unknown>,
+    ) => Effect.Effect<Record<string, unknown>, StoreError>;
+    readonly subscriptions: Effect.Effect<ReadonlyArray<StoredPushSubscription>, StoreError>;
+    readonly addSubscription: (sub: StoredPushSubscription) => Effect.Effect<void, StoreError>;
+    readonly removeSubscription: (endpoint: string) => Effect.Effect<void, StoreError>;
+    /** Card keys (`environmentId:id`) already announced by push. */
+    readonly notifiedKeys: Effect.Effect<ReadonlySet<string>, StoreError>;
+    readonly markNotified: (keys: ReadonlyArray<string>) => Effect.Effect<void, StoreError>;
+  }
+>()("t3/fork/ForkInboxStore") {}
+
+const decodeItem = Schema.decodeUnknownEffect(Schema.fromJsonString(ForkInboxItem));
+const decodeSettings = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      quietHours: Schema.Struct({
+        enabled: Schema.Boolean,
+        start: Schema.String,
+        end: Schema.String,
+      }),
+    }),
+  ),
+);
+
+const invalid = (message: string) => new ForkInboxInputError({ reason: "invalid", message });
+const notFound = (id: string) =>
+  new ForkInboxInputError({ reason: "not_found", message: `No Inbox card ${id} here.` });
+const closed = (item: ForkInboxItem) =>
+  new ForkInboxInputError({
+    reason: "closed",
+    message: `Inbox card ${item.id} is already ${item.status}.`,
+  });
+
+/** Runs a pure rule, turning its refusal into an input error. */
+const rule = <A>(run: () => A): Effect.Effect<A, InputError> =>
+  Effect.try({
+    try: run,
+    catch: (error) =>
+      invalid(error instanceof InboxInputError ? error.message : "The card is not valid."),
+  });
+
+export const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const storeError = (cause: unknown) => new ForkInboxStoreError({ cause });
+
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS fork_inbox_items (
+      id TEXT PRIMARY KEY,
+      status TEXT NOT NULL,
+      dedupe_key TEXT,
+      updated_at TEXT NOT NULL,
+      data TEXT NOT NULL
+    )
+  `.pipe(Effect.orDie);
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS fork_inbox_items_status ON fork_inbox_items (status, updated_at)
+  `.pipe(Effect.orDie);
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS fork_inbox_kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)
+  `.pipe(Effect.orDie);
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS fork_inbox_push_subscriptions (
+      endpoint TEXT PRIMARY KEY,
+      p256dh TEXT NOT NULL,
+      auth TEXT NOT NULL,
+      label TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    )
+  `.pipe(Effect.orDie);
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS fork_inbox_notified (key TEXT PRIMARY KEY, at TEXT NOT NULL)
+  `.pipe(Effect.orDie);
+
+  // One writer at a time, so a check-then-write (an answer, a dedupe) is never interleaved.
+  const writes = Semaphore.makeUnsafe(1);
+  const nowIso = Effect.map(Clock.currentTimeMillis, isoAt);
+
+  const write = (item: ForkInboxItem) =>
+    sql`
+      INSERT INTO fork_inbox_items (id, status, dedupe_key, updated_at, data)
+      VALUES (${item.id}, ${item.status}, ${item.dedupeKey}, ${item.updatedAt}, ${JSON.stringify(item)})
+      ON CONFLICT (id) DO UPDATE SET
+        status = excluded.status,
+        dedupe_key = excluded.dedupe_key,
+        updated_at = excluded.updated_at,
+        data = excluded.data
+    `.pipe(Effect.asVoid, Effect.mapError(storeError));
+
+  const rowsToItems = (rows: ReadonlyArray<{ readonly data: string }>) =>
+    Effect.forEach(rows, (row) => decodeItem(row.data).pipe(Effect.option)).pipe(
+      Effect.map((items) => items.flatMap((item) => (item._tag === "Some" ? [item.value] : []))),
+    );
+
+  const getUnlocked = (id: string) =>
+    sql<{ readonly data: string }>`SELECT data FROM fork_inbox_items WHERE id = ${id}`.pipe(
+      Effect.mapError(storeError),
+      Effect.flatMap(rowsToItems),
+      Effect.map((items) => items[0] ?? null),
+    );
+
+  const expire = (item: ForkInboxItem, at: string): ForkInboxItem => ({
+    ...item,
+    status: "expired",
+    updatedAt: at,
+    resolution: {
+      optionId: null,
+      optionLabel: null,
+      comment: null,
+      by: "server",
+      resolvedAt: at,
+      delivery: "none",
+    },
+  });
+
+  const supersede = Effect.fn("ForkInboxStore.supersede")(function* (
+    id: string,
+    by: string,
+    at: string,
+  ) {
+    const old = yield* getUnlocked(id);
+    if (old === null || old.status !== "open" || old.id === by) return;
+    yield* write({
+      ...old,
+      status: "superseded",
+      updatedAt: at,
+      resolution: {
+        optionId: null,
+        optionLabel: null,
+        comment: `Replaced by ${by}.`,
+        by: "poster",
+        resolvedAt: at,
+        delivery: "none",
+      },
+    });
+  });
+
+  const post: ForkInboxStore["Service"]["post"] = (input) =>
+    writes
+      .withPermits(1)(
+        Effect.gen(function* () {
+          const at = yield* nowIso;
+          const fresh = yield* rule(() =>
+            cardFromPost({
+              id: `ibx_${globalThis.crypto.randomUUID()}`,
+              post: input.post,
+              sourceThreadId: input.sourceThreadId,
+              answerToThreadId: input.answerToThreadId,
+              now: at,
+            }),
+          );
+          let item = fresh;
+          if (fresh.dedupeKey !== null) {
+            const rows = yield* sql<{ readonly data: string }>`
+            SELECT data FROM fork_inbox_items
+            WHERE dedupe_key = ${fresh.dedupeKey} AND status = 'open'
+            ORDER BY updated_at DESC LIMIT 1
+          `.pipe(Effect.mapError(storeError));
+            const existing = (yield* rowsToItems(rows))[0];
+            if (existing !== undefined) item = repostOnto(existing, fresh, at);
+          }
+          yield* write(item);
+          if (item.supersedes !== null) yield* supersede(item.supersedes, item.id, at);
+          return item;
+        }),
+      )
+      .pipe(Effect.withSpan("ForkInboxStore.post"));
+
+  const openItem = Effect.fn("ForkInboxStore.openItem")(function* (id: string) {
+    const item = yield* getUnlocked(id);
+    if (item === null) return yield* notFound(id);
+    if (isExpired(item, yield* Clock.currentTimeMillis)) {
+      yield* write(expire(item, yield* nowIso));
+      return yield* closed({ ...item, status: "expired" });
+    }
+    if (item.status !== "open") return yield* closed(item);
+    return item;
+  });
+
+  const update: ForkInboxStore["Service"]["update"] = (input) =>
+    writes
+      .withPermits(1)(
+        Effect.gen(function* () {
+          const item = yield* openItem(input.id);
+          const at = yield* nowIso;
+          const next = yield* rule(() => applyUpdate(item, input, at));
+          yield* write(next);
+          return next;
+        }),
+      )
+      .pipe(Effect.withSpan("ForkInboxStore.update"));
+
+  const close: ForkInboxStore["Service"]["close"] = (input) =>
+    writes
+      .withPermits(1)(
+        Effect.gen(function* () {
+          const item = yield* openItem(input.id);
+          const next: ForkInboxItem = {
+            ...item,
+            status: input.status,
+            updatedAt: input.resolution.resolvedAt,
+            resolution: input.resolution,
+          };
+          yield* write(next);
+          return next;
+        }),
+      )
+      .pipe(Effect.withSpan("ForkInboxStore.close"));
+
+  const reopen: ForkInboxStore["Service"]["reopen"] = (id) =>
+    writes.withPermits(1)(
+      Effect.gen(function* () {
+        const item = yield* getUnlocked(id);
+        if (item === null) return;
+        yield* write({ ...item, status: "open", resolution: null, updatedAt: yield* nowIso });
+      }),
+    );
+
+  const list: ForkInboxStore["Service"]["list"] = writes
+    .withPermits(1)(
+      Effect.gen(function* () {
+        const nowMs = yield* Clock.currentTimeMillis;
+        const since = isoAt(nowMs - CLOSED_VISIBLE_MS);
+        const rows = yield* sql<{ readonly data: string }>`
+          SELECT data FROM fork_inbox_items
+          WHERE status = 'open' OR updated_at >= ${since}
+          ORDER BY updated_at DESC
+          LIMIT 500
+        `.pipe(Effect.mapError(storeError));
+        const items = yield* rowsToItems(rows);
+        const at = isoAt(nowMs);
+        return yield* Effect.forEach(items, (item) =>
+          isExpired(item, nowMs)
+            ? Effect.as(write(expire(item, at)), expire(item, at))
+            : Effect.succeed(item),
+        );
+      }),
+    )
+    .pipe(Effect.withSpan("ForkInboxStore.list"));
+
+  const kvGet = (key: string) =>
+    sql<{ readonly value: string }>`SELECT value FROM fork_inbox_kv WHERE key = ${key}`.pipe(
+      Effect.map((rows) => rows[0]?.value ?? null),
+      Effect.mapError(storeError),
+    );
+  const kvSet = (key: string, value: string) =>
+    sql`
+      INSERT INTO fork_inbox_kv (key, value) VALUES (${key}, ${value})
+      ON CONFLICT (key) DO UPDATE SET value = excluded.value
+    `.pipe(Effect.asVoid, Effect.mapError(storeError));
+
+  const pushSettings = kvGet("push_settings").pipe(
+    Effect.map((raw) => {
+      if (raw === null) return DEFAULT_PUSH_SETTINGS;
+      const decoded = decodeSettings(raw);
+      return decoded._tag === "Some" ? decoded.value : DEFAULT_PUSH_SETTINGS;
+    }),
+  );
+
+  const setPushSettings: ForkInboxStore["Service"]["setPushSettings"] = (settings) =>
+    kvSet("push_settings", JSON.stringify(settings)).pipe(Effect.as(settings));
+
+  const vapidKey: ForkInboxStore["Service"]["vapidKey"] = (create) =>
+    writes.withPermits(1)(
+      Effect.gen(function* () {
+        const raw = yield* kvGet("vapid_private_jwk");
+        if (raw !== null) return JSON.parse(raw) as Record<string, unknown>;
+        const jwk = create();
+        yield* kvSet("vapid_private_jwk", JSON.stringify(jwk));
+        return jwk;
+      }),
+    );
+
+  const subscriptions = sql<{
+    readonly endpoint: string;
+    readonly p256dh: string;
+    readonly auth: string;
+    readonly label: string;
+  }>`SELECT endpoint, p256dh, auth, label FROM fork_inbox_push_subscriptions`.pipe(
+    Effect.map((rows) =>
+      rows.map((row) => ({
+        endpoint: row.endpoint,
+        keys: { p256dh: row.p256dh, auth: row.auth },
+        label: row.label,
+      })),
+    ),
+    Effect.mapError(storeError),
+  );
+
+  const addSubscription: ForkInboxStore["Service"]["addSubscription"] = (sub) =>
+    Effect.flatMap(
+      nowIso,
+      (at) => sql`
+      INSERT INTO fork_inbox_push_subscriptions (endpoint, p256dh, auth, label, created_at)
+      VALUES (${sub.endpoint}, ${sub.keys.p256dh}, ${sub.keys.auth}, ${sub.label}, ${at})
+      ON CONFLICT (endpoint) DO UPDATE SET
+        p256dh = excluded.p256dh, auth = excluded.auth, label = excluded.label
+    `,
+    ).pipe(Effect.asVoid, Effect.mapError(storeError));
+
+  const removeSubscription: ForkInboxStore["Service"]["removeSubscription"] = (endpoint) =>
+    sql`DELETE FROM fork_inbox_push_subscriptions WHERE endpoint = ${endpoint}`.pipe(
+      Effect.asVoid,
+      Effect.mapError(storeError),
+    );
+
+  const notifiedKeys = sql<{ readonly key: string }>`SELECT key FROM fork_inbox_notified`.pipe(
+    Effect.map((rows) => new Set(rows.map((row) => row.key)) as ReadonlySet<string>),
+    Effect.mapError(storeError),
+  );
+
+  const markNotified: ForkInboxStore["Service"]["markNotified"] = Effect.fn(
+    "ForkInboxStore.markNotified",
+  )(function* (keys) {
+    const at = yield* nowIso;
+    for (const key of keys) {
+      yield* sql`
+          INSERT INTO fork_inbox_notified (key, at) VALUES (${key}, ${at})
+          ON CONFLICT (key) DO NOTHING
+        `.pipe(Effect.mapError(storeError));
+    }
+    // Keys of cards closed long ago are never needed again.
+    const old = isoAt((yield* Clock.currentTimeMillis) - 7 * CLOSED_VISIBLE_MS);
+    yield* sql`DELETE FROM fork_inbox_notified WHERE at < ${old}`.pipe(Effect.mapError(storeError));
+  });
+
+  return ForkInboxStore.of({
+    post,
+    update,
+    close,
+    reopen,
+    get: (id) => getUnlocked(id),
+    list,
+    pushSettings,
+    setPushSettings,
+    vapidKey,
+    subscriptions,
+    addSubscription,
+    removeSubscription,
+    notifiedKeys,
+    markNotified,
+  });
+});
+
+export const layer = Layer.effect(ForkInboxStore, make);

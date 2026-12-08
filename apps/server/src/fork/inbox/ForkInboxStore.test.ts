@@ -1,0 +1,222 @@
+import { expect, it } from "@effect/vitest";
+import { ProjectId, ThreadId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import { answerLocal } from "./ForkInbox.ts";
+import { ForkInboxStore, layer as storeLayer } from "./ForkInboxStore.ts";
+
+const worker = ThreadId.make("thread:worker");
+const freshStore = () => storeLayer.pipe(Layer.provide(Layer.fresh(SqlitePersistence.layerMemory)));
+
+const decision = {
+  kind: "decision" as const,
+  title: "Merge PR 42?",
+  options: [
+    { id: "merge", label: "Merge", style: "primary" as const },
+    { id: "reject", label: "Reject", requiresComment: true },
+  ],
+};
+
+it.effect(
+  "a repost with the same dedupe key updates the open card; supersedes closes the old one",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ForkInboxStore;
+      const first = yield* store.post({
+        post: { ...decision, dedupeKey: "pr-42" },
+        sourceThreadId: worker,
+        answerToThreadId: worker,
+      });
+      const again = yield* store.post({
+        post: { ...decision, title: "Merge PR 42 (rebased)?", dedupeKey: "pr-42" },
+        sourceThreadId: worker,
+        answerToThreadId: worker,
+      });
+      expect(again.id).toBe(first.id);
+      expect(again.title).toBe("Merge PR 42 (rebased)?");
+      expect(again.createdAt).toBe(first.createdAt);
+
+      const replacement = yield* store.post({
+        post: { ...decision, title: "Merge PR 43?", supersedes: first.id },
+        sourceThreadId: worker,
+        answerToThreadId: worker,
+      });
+      expect(replacement.id).not.toBe(first.id);
+      expect((yield* store.get(first.id))?.status).toBe("superseded");
+      const open = (yield* store.list).filter((item) => item.status === "open");
+      expect(open.map((item) => item.id)).toEqual([replacement.id]);
+    }).pipe(Effect.provide(freshStore())),
+);
+
+it.effect("an expired card closes when listed, and a closed card refuses a second close", () =>
+  Effect.gen(function* () {
+    const store = yield* ForkInboxStore;
+    const login = yield* store.post({
+      post: {
+        kind: "login",
+        title: "AWS staging read",
+        login: { url: "https://device.sso.example/", code: "ABCD-EFGH" },
+        // Tests run on a test clock that starts at the epoch.
+        expiresAt: "1970-01-01T00:10:00.000Z",
+      },
+      sourceThreadId: null,
+      answerToThreadId: null,
+    });
+    expect((yield* store.list).find((item) => item.id === login.id)?.status).toBe("open");
+    yield* TestClock.adjust("11 minutes");
+    const listed = (yield* store.list).find((item) => item.id === login.id);
+    expect(listed?.status).toBe("expired");
+    expect(listed?.resolution?.by).toBe("server");
+    const second = yield* store
+      .close({
+        id: login.id,
+        status: "resolved",
+        resolution: {
+          optionId: null,
+          optionLabel: null,
+          comment: null,
+          by: "poster",
+          resolvedAt: "2026-12-08T10:00:00.000Z",
+          delivery: "none",
+        },
+      })
+      .pipe(Effect.flip);
+    expect(second._tag === "ForkInboxInputError" && second.reason).toBe("closed");
+  }).pipe(Effect.provide(freshStore())),
+);
+
+it.effect("push settings, subscriptions and the VAPID key persist", () =>
+  Effect.gen(function* () {
+    const store = yield* ForkInboxStore;
+    expect((yield* store.pushSettings).quietHours.enabled).toBe(false);
+    yield* store.setPushSettings({ quietHours: { enabled: true, start: "23:00", end: "07:00" } });
+    expect((yield* store.pushSettings).quietHours).toEqual({
+      enabled: true,
+      start: "23:00",
+      end: "07:00",
+    });
+    const sub = {
+      endpoint: "https://push.example/1",
+      keys: { p256dh: "p", auth: "a" },
+      label: "Pixel",
+    };
+    yield* store.addSubscription(sub);
+    yield* store.addSubscription({ ...sub, label: "Pixel 9" });
+    expect(yield* store.subscriptions).toEqual([{ ...sub, label: "Pixel 9" }]);
+    yield* store.removeSubscription(sub.endpoint);
+    expect(yield* store.subscriptions).toEqual([]);
+    let created = 0;
+    const make = () => {
+      created += 1;
+      return { kty: "EC", n: created };
+    };
+    expect(yield* store.vapidKey(make)).toEqual({ kty: "EC", n: 1 });
+    expect(yield* store.vapidKey(make)).toEqual({ kty: "EC", n: 1 });
+    yield* store.markNotified(["env:a", "env:b"]);
+    expect([...(yield* store.notifiedKeys)].sort()).toEqual(["env:a", "env:b"]);
+  }).pipe(Effect.provide(freshStore())),
+);
+
+/** A thread service that records sends and can be told to fail them. */
+const threadsLayer = (sends: Array<Record<string, unknown>>, failSend: { value: boolean }) =>
+  Layer.succeed(ThreadManagementService.ThreadManagementService, {
+    getThreadShell: (threadId: ThreadId) =>
+      Effect.succeed(
+        threadId === worker
+          ? { id: worker, projectId: ProjectId.make("project:1"), deletedAt: null }
+          : null,
+      ),
+    sendToThread: (input: Record<string, unknown>) =>
+      failSend.value
+        ? Effect.fail({ _tag: "ThreadManagementFailure" })
+        : Effect.sync(() => {
+            sends.push(input);
+            return {};
+          }),
+  } as unknown as ThreadManagementService.ThreadManagementService["Service"]);
+
+it.effect(
+  "the user's answer is sent to the answering thread as the user's own message, once",
+  () => {
+    const sends: Array<Record<string, unknown>> = [];
+    const failSend = { value: false };
+    return Effect.gen(function* () {
+      const store = yield* ForkInboxStore;
+      const card = yield* store.post({
+        post: decision,
+        sourceThreadId: worker,
+        answerToThreadId: worker,
+      });
+
+      const needsComment = yield* answerLocal({
+        id: card.id,
+        action: "answer",
+        optionId: "reject",
+      }).pipe(Effect.flip);
+      expect(needsComment.reason).toBe("invalid");
+
+      const answered = yield* answerLocal({
+        id: card.id,
+        action: "answer",
+        optionId: "reject",
+        comment: "Tests are red.",
+      });
+      expect(answered.status).toBe("answered");
+      expect(answered.resolution).toMatchObject({
+        optionId: "reject",
+        comment: "Tests are red.",
+        by: "user",
+        delivery: "sent",
+      });
+      expect(sends).toHaveLength(1);
+      expect(sends[0]).toMatchObject({
+        threadId: worker,
+        createdBy: "user",
+        creationSource: "web",
+        mode: "auto",
+        messageId: `fork-inbox:${card.id}`,
+      });
+      expect(String(sends[0]?.text)).toMatch(
+        /^\[T3 Inbox\] Merge PR 42\?: Reject\n\nTests are red\./,
+      );
+
+      const again = yield* answerLocal({ id: card.id, action: "answer", optionId: "merge" }).pipe(
+        Effect.flip,
+      );
+      expect(again.reason).toBe("closed");
+      expect(sends).toHaveLength(1);
+    }).pipe(Effect.provide(Layer.merge(freshStore(), threadsLayer(sends, failSend))));
+  },
+);
+
+it.effect("a failed send opens the card again; a dismissal sends nothing", () => {
+  const sends: Array<Record<string, unknown>> = [];
+  const failSend = { value: true };
+  return Effect.gen(function* () {
+    const store = yield* ForkInboxStore;
+    const card = yield* store.post({
+      post: decision,
+      sourceThreadId: worker,
+      answerToThreadId: worker,
+    });
+    const failed = yield* answerLocal({ id: card.id, action: "answer", optionId: "merge" }).pipe(
+      Effect.flip,
+    );
+    expect(failed.reason).toBe("delivery_failed");
+    expect((yield* store.get(card.id))?.status).toBe("open");
+
+    const info = yield* store.post({
+      post: { kind: "info", title: "Nightly build is green" },
+      sourceThreadId: worker,
+      answerToThreadId: worker,
+    });
+    const dismissed = yield* answerLocal({ id: info.id, action: "dismiss" });
+    expect(dismissed.status).toBe("dismissed");
+    expect(dismissed.resolution?.delivery).toBe("none");
+    expect(sends).toHaveLength(0);
+  }).pipe(Effect.provide(Layer.merge(freshStore(), threadsLayer(sends, failSend))));
+});

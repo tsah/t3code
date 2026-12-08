@@ -44,6 +44,7 @@ import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUp
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { InboxSidebarItem } from "../../fork/inbox/InboxSidebarItem"; // Fork-only
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
@@ -309,6 +310,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleUsageClick}
             />
           ) : null}
+          <InboxSidebarItem onNavigate={closeMobileSidebar} /> {/* Fork-only */}
         </>
       )}
       <SidebarThreadUndoNotice />

@@ -344,6 +344,7 @@ import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import { requestUrl } from "./requestUrl.ts";
 import * as ForkThreadLinks from "./fork/ForkThreadLinks.ts"; // Fork-only
+import * as ForkInboxRpc from "./fork/inbox/ForkInboxRpc.ts"; // Fork-only
 
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
 const isProviderUploadFeedbackError = Schema.is(ProviderUploadFeedbackError);
@@ -3198,6 +3199,13 @@ export const layerWsRpc = (
         [WS_METHODS.forkThreadLinksList]: (_input) => ForkThreadLinks.listForRpc, // Fork-only
         [WS_METHODS.forkThreadLinksAttach]: (input) => ForkThreadLinks.attachForRpc(input), // Fork-only
         [WS_METHODS.forkThreadLinksDetach]: (input) => ForkThreadLinks.detachForRpc(input), // Fork-only
+        [WS_METHODS.forkInboxList]: (_input) => ForkInboxRpc.listForRpc, // Fork-only
+        [WS_METHODS.forkInboxAnswer]: (input) => ForkInboxRpc.answer(input), // Fork-only
+        [WS_METHODS.forkInboxPushConfig]: (_input) => ForkInboxRpc.pushConfig, // Fork-only
+        [WS_METHODS.forkInboxPushSubscribe]: (input) => ForkInboxRpc.pushSubscribe(input), // Fork-only
+        [WS_METHODS.forkInboxPushUnsubscribe]: (input) => ForkInboxRpc.pushUnsubscribe(input), // Fork-only
+        [WS_METHODS.forkInboxPushSettings]: (input) => ForkInboxRpc.pushSettings(input), // Fork-only
+        [WS_METHODS.forkInboxPresence]: (_input) => ForkInboxRpc.presence, // Fork-only
         [WS_METHODS.serverProbe]: (_input) =>
           Effect.map(DateTime.now, (now) => ({ serverTime: DateTime.formatIso(now) })),
         [WS_METHODS.serverGetConfig]: (_input) =>

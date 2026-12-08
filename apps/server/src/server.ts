@@ -104,6 +104,9 @@ import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrid
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
 import * as ForkThreadLinks from "./fork/ForkThreadLinks.ts";
+import * as ForkInboxStore from "./fork/inbox/ForkInboxStore.ts"; // Fork-only
+import * as ForkInboxLinkHttp from "./fork/inbox/ForkInboxLinkHttp.ts"; // Fork-only
+import * as ForkInboxNotifier from "./fork/inbox/ForkInboxNotifier.ts"; // Fork-only
 import * as ForkUsageTakeover from "./fork/ForkUsageTakeover.ts"; // Fork-only
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
@@ -909,6 +912,8 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
 const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   // Fork-only (tsah/fork): thread links outside upstream lineage.
   Layer.provideMerge(ForkThreadLinks.layer.pipe(Layer.provide(layerPersistence))),
+  // Fork-only (tsah/fork): the Inbox's cards and push state.
+  Layer.provideMerge(ForkInboxStore.layer.pipe(Layer.provide(layerPersistence))),
   Layer.provideMerge(layerUsage),
   Layer.provideMerge(layerBackground),
   // The same layer the event sink uses; memoized, subscriptions and batch ranking share it.
@@ -958,6 +963,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,
     LinkThreadHttp.layer,
+    ForkInboxLinkHttp.layer, // Fork-only
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
     PreviewTunnel.routeLayer,
@@ -983,6 +989,8 @@ const layerMakeRoutes = Layer.mergeAll(
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
     Layer.provide(ProjectionStoreV2.layer),
   ),
+  // Fork-only (tsah/fork): Inbox web push; it reads linked environments' cards over links.
+  ForkInboxNotifier.layer,
   // Follows delegated tasks running in linked environments, including after a restart.
   Layer.effectDiscard(
     RemoteDelegation.RemoteDelegation.pipe(Effect.flatMap((remote) => remote.start())),

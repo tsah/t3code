@@ -1,0 +1,829 @@
+/**
+ * Fork-only: the Inbox page. Cards from this computer's server and its linked environments,
+ * reviewed one at a time from the keyboard (or by tapping, on a phone): pick an option with 1–9,
+ * add a comment with c, send with Enter. An answer goes to the card's thread as the user's own
+ * message. Questions agents asked inside threads are listed below, to open there.
+ */
+import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId, ForkInboxEntry, ForkInboxItem, ThreadId } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
+import { T, useGT, useMessages } from "gt-react";
+import {
+  BellIcon,
+  BellOffIcon,
+  CircleCheckIcon,
+  ExternalLinkIcon,
+  InboxIcon,
+  KeyRoundIcon,
+  MessageCircleQuestionIcon,
+  SquareCheckBigIcon,
+  InfoIcon,
+} from "lucide-react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+
+import ChatMarkdown from "../../components/ChatMarkdown";
+import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../../components/WorkspaceBreadcrumb";
+import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
+import { Badge } from "../../components/ui/badge";
+import { Button } from "../../components/ui/button";
+import { Input } from "../../components/ui/input";
+import { Kbd } from "../../components/ui/kbd";
+import { SidebarInset } from "../../components/ui/sidebar";
+import { Switch } from "../../components/ui/switch";
+import { Textarea } from "../../components/ui/textarea";
+import { isElectron } from "../../env";
+import { linkedThreadRouteParams } from "../../linkedThreadSurface";
+import { cn } from "../../lib/utils";
+import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { useQuietThreadShells } from "../../state/entities";
+import { useConnectedEnvironmentIds } from "../../state/environments";
+import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
+import { environmentQueryDataAtom, formatEnvironmentQueryError } from "../../state/query";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { buildThreadRouteParams } from "../../threadRoutes";
+import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { currentSubscription, deviceLabel, pushSupport, subscribe, unsubscribe } from "./inboxPush";
+import {
+  forkInboxAnswer,
+  forkInboxList,
+  forkInboxPresence,
+  forkInboxPushConfig,
+  forkInboxPushSettings,
+  forkInboxPushSubscribe,
+  forkInboxPushUnsubscribe,
+} from "./inboxState";
+import {
+  answerBlocker,
+  entryKey,
+  focusedEntry,
+  isAnswerable,
+  keyAction,
+  nextOpenAfter,
+  stepFrom,
+} from "./inboxView";
+
+const PRESENCE_INTERVAL_MS = 20_000;
+
+function KindIcon({ kind, className }: { kind: ForkInboxItem["kind"]; className?: string }) {
+  const Icon =
+    kind === "login"
+      ? KeyRoundIcon
+      : kind === "decision"
+        ? SquareCheckBigIcon
+        : kind === "question"
+          ? MessageCircleQuestionIcon
+          : InfoIcon;
+  return <Icon className={cn("size-4 shrink-0", className)} />;
+}
+
+function useKindLabel() {
+  const gt = useGT();
+  return (kind: ForkInboxItem["kind"]) =>
+    kind === "login"
+      ? gt`Login`
+      : kind === "decision"
+        ? gt`Decision`
+        : kind === "question"
+          ? gt`Question`
+          : gt`Info`;
+}
+
+function useStatusLabel() {
+  const gt = useGT();
+  return (status: ForkInboxItem["status"]) => {
+    switch (status) {
+      case "open":
+        return gt`Open`;
+      case "answered":
+        return gt`Answered`;
+      case "skipped":
+        return gt`Skipped`;
+      case "dismissed":
+        return gt`Dismissed`;
+      case "resolved":
+        return gt`Done`;
+      case "expired":
+        return gt`Expired`;
+      case "superseded":
+        return gt`Replaced`;
+    }
+  };
+}
+
+/** Opens a thread on `environmentId`: directly when this client is connected there, else
+ * read through this computer's server, which links to it. */
+function useOpenThread(localEnvironmentId: EnvironmentId) {
+  const navigate = useNavigate();
+  const connected = useConnectedEnvironmentIds();
+  return (environmentId: EnvironmentId, threadId: ThreadId) => {
+    if (environmentId === localEnvironmentId || connected.includes(environmentId)) {
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams({ environmentId, threadId }),
+      });
+      return;
+    }
+    void navigate({
+      to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
+      params: linkedThreadRouteParams({
+        viaEnvironmentId: localEnvironmentId,
+        environmentId,
+        threadId,
+      }),
+    });
+  };
+}
+
+function CardRow({
+  entry,
+  focused,
+  onFocus,
+}: {
+  entry: ForkInboxEntry;
+  focused: boolean;
+  onFocus: () => void;
+}) {
+  const statusLabel = useStatusLabel();
+  const { item } = entry;
+  const open = item.status === "open";
+  return (
+    <button
+      type="button"
+      onClick={onFocus}
+      className={cn(
+        "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-sm",
+        focused ? "bg-accent outline outline-1 outline-ring/50" : "hover:bg-accent/50",
+        !open && "text-muted-foreground",
+      )}
+    >
+      <KindIcon kind={item.kind} className="mt-0.5" />
+      <span className="min-w-0 flex-1">
+        <span className="line-clamp-2">{item.title}</span>
+        <span className="text-muted-foreground text-xs">
+          {entry.environmentLabel}
+          {open ? null : ` · ${statusLabel(item.status)}`}
+          {open && item.holdsUp.length > 0 ? ` · ${item.holdsUp.join(", ")}` : null}
+        </span>
+      </span>
+    </button>
+  );
+}
+
+function CardDetail({
+  entry,
+  selectedOptionId,
+  comment,
+  error,
+  busy,
+  commentRef,
+  onPick,
+  onComment,
+  onSend,
+  onSkip,
+  onDismiss,
+  onOpenThread,
+}: {
+  entry: ForkInboxEntry;
+  selectedOptionId: string | null;
+  comment: string;
+  error: string | null;
+  busy: boolean;
+  commentRef: React.RefObject<HTMLTextAreaElement | null>;
+  onPick: (optionId: string) => void;
+  onComment: (text: string) => void;
+  onSend: () => void;
+  onSkip: () => void;
+  onDismiss: () => void;
+  onOpenThread: (() => void) | null;
+}) {
+  const gt = useGT();
+  const kindLabel = useKindLabel();
+  const statusLabel = useStatusLabel();
+  const { item } = entry;
+  const open = item.status === "open";
+  const answerable = isAnswerable(item);
+  const option = item.options.find((candidate) => candidate.id === selectedOptionId) ?? null;
+  const blocker = answerBlocker(item, option, comment);
+
+  const onCommentKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      onSend();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.currentTarget.blur();
+    }
+  };
+
+  return (
+    <article className="flex flex-col gap-4">
+      <header className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
+          <Badge
+            variant={item.kind === "login" || item.kind === "decision" ? "warning" : "outline"}
+          >
+            <KindIcon kind={item.kind} className="size-3" />
+            {kindLabel(item.kind)}
+          </Badge>
+          <span>{entry.environmentLabel}</span>
+          <span>{formatRelativeTimeLabel(item.createdAt)}</span>
+          {open ? null : <Badge variant="secondary">{statusLabel(item.status)}</Badge>}
+        </div>
+        <h2 className="font-semibold text-lg leading-snug">{item.title}</h2>
+        {item.holdsUp.length > 0 ? (
+          <div className="flex flex-wrap gap-1 text-xs">
+            <span className="text-muted-foreground">
+              <T>Holds up:</T>
+            </span>
+            {item.holdsUp.map((what) => (
+              <Badge key={what} variant="outline">
+                {what}
+              </Badge>
+            ))}
+          </div>
+        ) : null}
+      </header>
+
+      {item.body.trim() !== "" ? (
+        <div className="text-sm">
+          <ChatMarkdown cwd={undefined} text={item.body} environmentId={entry.environmentId} />
+        </div>
+      ) : null}
+
+      {item.login !== null && open ? (
+        <section className="flex flex-col gap-2 rounded-lg border border-warning/40 bg-warning/8 p-3">
+          {item.login.code !== null ? (
+            <div className="flex items-center gap-2">
+              <span className="text-muted-foreground text-xs">
+                <T>Code</T>
+              </span>
+              <code className="select-all rounded bg-background px-2 py-1 font-mono text-base tracking-wider">
+                {item.login.code}
+              </code>
+            </div>
+          ) : null}
+          <Button
+            variant="default"
+            render={<a href={item.login.url} target="_blank" rel="noreferrer noopener" />}
+          >
+            <ExternalLinkIcon />
+            <T>Open the approval page</T>
+            <Kbd>l</Kbd>
+          </Button>
+        </section>
+      ) : null}
+
+      {item.links.length > 0 ? (
+        <ul className="flex flex-wrap gap-2 text-sm">
+          {item.links.map((link) => (
+            <li key={link.url}>
+              <a
+                className="inline-flex items-center gap-1 text-primary underline-offset-2 hover:underline"
+                href={link.url}
+                target="_blank"
+                rel="noreferrer noopener"
+              >
+                {link.label}
+                <ExternalLinkIcon className="size-3" />
+              </a>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      {answerable ? (
+        <section className="flex flex-col gap-3">
+          {item.options.length > 0 ? (
+            <div className="flex flex-wrap gap-2">
+              {item.options.map((candidate, index) => {
+                const selected = candidate.id === selectedOptionId;
+                return (
+                  <Button
+                    key={candidate.id}
+                    variant={
+                      selected
+                        ? candidate.style === "danger"
+                          ? "destructive"
+                          : "default"
+                        : candidate.style === "danger"
+                          ? "destructive-outline"
+                          : "outline"
+                    }
+                    aria-pressed={selected}
+                    onClick={() => onPick(candidate.id)}
+                  >
+                    <Kbd>{index + 1}</Kbd>
+                    {candidate.label}
+                    {candidate.id === item.recommendation ? (
+                      <span className="text-xs opacity-70">
+                        <T>(recommended)</T>
+                      </span>
+                    ) : null}
+                  </Button>
+                );
+              })}
+            </div>
+          ) : null}
+          <Textarea
+            ref={commentRef}
+            value={comment}
+            onChange={(event) => onComment(event.target.value)}
+            onKeyDown={onCommentKey}
+            placeholder={
+              option?.requiresComment === true
+                ? gt`Say why (required). ⌘/Ctrl+Enter sends.`
+                : gt`Comment (optional). ⌘/Ctrl+Enter sends.`
+            }
+            rows={3}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button disabled={blocker !== null || busy} onClick={onSend}>
+              <T>Send</T>
+              <Kbd>↵</Kbd>
+            </Button>
+            <Button variant="ghost-muted" disabled={busy} onClick={onSkip}>
+              <T>Skip</T>
+              <Kbd>s</Kbd>
+            </Button>
+            {onOpenThread !== null ? (
+              <Button variant="ghost-muted" onClick={onOpenThread}>
+                <T>Open thread</T>
+                <Kbd>o</Kbd>
+              </Button>
+            ) : null}
+            <span className="text-muted-foreground text-xs">
+              {blocker === "pick"
+                ? gt`Pick an option or write a comment.`
+                : blocker === "comment"
+                  ? gt`This option needs a comment.`
+                  : null}
+            </span>
+          </div>
+        </section>
+      ) : open ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" disabled={busy} onClick={onDismiss}>
+            <CircleCheckIcon />
+            {item.kind === "login" ? <T>Dismiss</T> : <T>Got it</T>}
+            <Kbd>d</Kbd>
+          </Button>
+          {onOpenThread !== null ? (
+            <Button variant="ghost-muted" onClick={onOpenThread}>
+              <T>Open thread</T>
+              <Kbd>o</Kbd>
+            </Button>
+          ) : null}
+        </div>
+      ) : (
+        <div className="flex flex-col gap-1 text-muted-foreground text-sm">
+          {item.resolution?.optionLabel ? (
+            <span>
+              <T>Picked:</T> {item.resolution.optionLabel}
+            </span>
+          ) : null}
+          {item.resolution?.comment ? <span>{item.resolution.comment}</span> : null}
+          {onOpenThread !== null ? (
+            <div>
+              <Button variant="ghost-muted" onClick={onOpenThread}>
+                <T>Open thread</T>
+                <Kbd>o</Kbd>
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      )}
+      {error !== null ? <p className="text-destructive-foreground text-sm">{error}</p> : null}
+    </article>
+  );
+}
+
+function PushSettings({ environmentId }: { environmentId: EnvironmentId }) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const support = pushSupport();
+  const config = useAtomValue(
+    environmentQueryDataAtom(forkInboxPushConfig({ environmentId, input: {} })),
+  );
+  const subscribeCommand = useAtomCommand(forkInboxPushSubscribe, { reportFailure: false });
+  const unsubscribeCommand = useAtomCommand(forkInboxPushUnsubscribe, { reportFailure: false });
+  const settingsCommand = useAtomCommand(forkInboxPushSettings, { reportFailure: false });
+  const [subscribed, setSubscribed] = useState<boolean | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [quiet, setQuiet] = useState<{ enabled: boolean; start: string; end: string } | null>(null);
+  const quietHours = quiet ?? config?.settings.quietHours ?? null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Reads the browser's push subscription, which lives outside React.
+  useEffect(() => {
+    let live = true;
+    void currentSubscription().then((current) => {
+      if (live) setSubscribed(current !== null);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const turnOn = async () => {
+    if (config === null) return;
+    setMessage(null);
+    try {
+      const subscription = await subscribe(config.publicKey);
+      const result = await subscribeCommand({
+        environmentId,
+        input: { subscription, label: deviceLabel() },
+      });
+      if (result._tag === "Success") {
+        setSubscribed(true);
+        setMessage(gt`On. A test notification is on its way.`);
+      } else {
+        setMessage(formatEnvironmentQueryError(result.cause, resolve));
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const turnOff = async () => {
+    const endpoint = await unsubscribe();
+    if (endpoint !== null) await unsubscribeCommand({ environmentId, input: { endpoint } });
+    setSubscribed(false);
+    setMessage(null);
+  };
+
+  const saveQuiet = async (next: { enabled: boolean; start: string; end: string }) => {
+    setQuiet(next);
+    await settingsCommand({ environmentId, input: { quietHours: next } });
+    appAtomRegistry.refresh(forkInboxPushConfig({ environmentId, input: {} }));
+  };
+
+  return (
+    <section className="flex flex-col gap-3 rounded-lg border p-3 text-sm">
+      <h3 className="font-medium">
+        <T>Notifications</T>
+      </h3>
+      {support.type === "insecure" ? (
+        <p className="text-muted-foreground">
+          <T>
+            This page is not on https, so it cannot get notifications. Open it at this computer's
+            Tailscale https address (Settings → Connections) and add it to your home screen.
+          </T>
+        </p>
+      ) : support.type === "unsupported" ? (
+        <p className="text-muted-foreground">
+          <T>
+            This window cannot get notifications. Open the Inbox in a browser, or as a home-screen
+            web app on your phone.
+          </T>
+        </p>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          {subscribed === true ? (
+            <Button variant="outline" onClick={() => void turnOff()}>
+              <BellOffIcon />
+              <T>Turn off on this device</T>
+            </Button>
+          ) : (
+            <Button disabled={config === null || subscribed === null} onClick={() => void turnOn()}>
+              <BellIcon />
+              <T>Notify this device</T>
+            </Button>
+          )}
+          <span className="text-muted-foreground text-xs">
+            <T>Decisions and logins only. Several within a few minutes come as one.</T>
+          </span>
+        </div>
+      )}
+      {message !== null ? <p className="text-muted-foreground text-xs">{message}</p> : null}
+      {quietHours !== null ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <Switch
+            checked={quietHours.enabled}
+            onCheckedChange={(enabled) => void saveQuiet({ ...quietHours, enabled })}
+            aria-label={gt`Quiet hours`}
+          />
+          <span>
+            <T>Quiet hours</T>
+          </span>
+          <Input
+            className="w-24"
+            type="time"
+            value={quietHours.start}
+            aria-label={gt`Quiet hours start`}
+            onChange={(event) => void saveQuiet({ ...quietHours, start: event.target.value })}
+          />
+          <span className="text-muted-foreground">–</span>
+          <Input
+            className="w-24"
+            type="time"
+            value={quietHours.end}
+            aria-label={gt`Quiet hours end`}
+            onChange={(event) => void saveQuiet({ ...quietHours, end: event.target.value })}
+          />
+          <span className="text-muted-foreground text-xs">
+            <T>(this computer's time; what comes in then arrives as one notification after)</T>
+          </span>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+export function InboxPage() {
+  const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
+  return localEnvironmentId === null ? null : (
+    <InboxPageBody localEnvironmentId={localEnvironmentId} />
+  );
+}
+
+function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: EnvironmentId }) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const list = useAtomValue(
+    environmentQueryDataAtom(forkInboxList({ environmentId: localEnvironmentId, input: {} })),
+  );
+  const entries = list?.entries ?? [];
+  const unreachable = list?.unreachable ?? [];
+  const answerCommand = useAtomCommand(forkInboxAnswer, { reportFailure: false });
+  const presenceCommand = useAtomCommand(forkInboxPresence, { reportFailure: false });
+  const openThread = useOpenThread(localEnvironmentId);
+  const shells = useQuietThreadShells();
+  const threadQuestions = shells.filter(
+    (shell) =>
+      shell.archivedAt === null &&
+      (shell.hasPendingUserInput || shell.pendingSubagentRequest === "user_input"),
+  );
+
+  const [focusKey, setFocusKey] = useState<string | null>(null);
+  const [picks, setPicks] = useState<ReadonlyMap<string, string>>(new Map());
+  const [comments, setComments] = useState<ReadonlyMap<string, string>>(new Map());
+  const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map());
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [showClosed, setShowClosed] = useState(false);
+  const commentRef = useRef<HTMLTextAreaElement | null>(null);
+  const pageRef = useRef<HTMLDivElement | null>(null);
+
+  const openEntries = entries.filter((entry) => entry.item.status === "open");
+  const closedEntries = entries.filter((entry) => entry.item.status !== "open");
+  const navigable = showClosed ? entries : openEntries;
+  const focused = focusedEntry(navigable, focusKey);
+  const focusedKey = focused === null ? null : entryKey(focused);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tells the server an Inbox is open, so it holds notifications while the user is looking.
+  useEffect(() => {
+    const report = () => {
+      if (document.visibilityState === "visible") {
+        void presenceCommand({ environmentId: localEnvironmentId, input: {} });
+      }
+    };
+    report();
+    const timer = window.setInterval(report, PRESENCE_INTERVAL_MS);
+    document.addEventListener("visibilitychange", report);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", report);
+    };
+  }, [localEnvironmentId, presenceCommand]);
+
+  const setIn = <V,>(map: ReadonlyMap<string, V>, key: string, value: V | undefined) => {
+    const next = new Map(map);
+    if (value === undefined) next.delete(key);
+    else next.set(key, value);
+    return next;
+  };
+
+  const run = async (entry: ForkInboxEntry, action: "answer" | "skip" | "dismiss") => {
+    const key = entryKey(entry);
+    const optionId = picks.get(key);
+    const comment = comments.get(key) ?? "";
+    if (action === "answer") {
+      const option = entry.item.options.find((candidate) => candidate.id === optionId) ?? null;
+      if (answerBlocker(entry.item, option, comment) !== null) return;
+    }
+    setBusyKey(key);
+    setErrors((current) => setIn(current, key, undefined));
+    const result = await answerCommand({
+      environmentId: localEnvironmentId,
+      input: {
+        environmentId: entry.environmentId,
+        id: entry.item.id,
+        action,
+        ...(action === "answer" && optionId !== undefined ? { optionId } : {}),
+        ...(action !== "dismiss" && comment.trim() !== "" ? { comment } : {}),
+      },
+    });
+    setBusyKey(null);
+    if (result._tag === "Success") {
+      setFocusKey(nextOpenAfter(openEntries, key));
+      setPicks((current) => setIn(current, key, undefined));
+      setComments((current) => setIn(current, key, undefined));
+      pageRef.current?.focus();
+    } else {
+      setErrors((current) =>
+        setIn(current, key, formatEnvironmentQueryError(result.cause, resolve)),
+      );
+    }
+    appAtomRegistry.refresh(forkInboxList({ environmentId: localEnvironmentId, input: {} }));
+  };
+
+  const threadOf = (entry: ForkInboxEntry) =>
+    entry.item.answerToThreadId ?? entry.item.sourceThreadId;
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement;
+    if (target.closest("textarea, input, [contenteditable=true]")) return;
+    const action = keyAction({
+      key: event.key,
+      modifier: event.metaKey || event.ctrlKey || event.altKey,
+    });
+    if (action === null) return;
+    if (action.type === "move") {
+      event.preventDefault();
+      setFocusKey(stepFrom(navigable, focusKey, action.step));
+      return;
+    }
+    if (focused === null) return;
+    const key = entryKey(focused);
+    switch (action.type) {
+      case "pick": {
+        const option = focused.item.options[action.index];
+        if (option === undefined || !isAnswerable(focused.item)) return;
+        event.preventDefault();
+        setPicks((current) => setIn(current, key, option.id));
+        if (option.requiresComment) commentRef.current?.focus();
+        return;
+      }
+      case "comment":
+        if (!isAnswerable(focused.item)) return;
+        event.preventDefault();
+        commentRef.current?.focus();
+        return;
+      case "send":
+        if (!isAnswerable(focused.item)) return;
+        event.preventDefault();
+        void run(focused, "answer");
+        return;
+      case "skip":
+        if (!isAnswerable(focused.item)) return;
+        event.preventDefault();
+        void run(focused, "skip");
+        return;
+      case "dismiss":
+        if (focused.item.status !== "open" || isAnswerable(focused.item)) return;
+        event.preventDefault();
+        void run(focused, "dismiss");
+        return;
+      case "openThread": {
+        const threadId = threadOf(focused);
+        if (threadId === null) return;
+        event.preventDefault();
+        openThread(focused.environmentId, threadId);
+        return;
+      }
+      case "openLogin":
+        if (focused.item.login === null || focused.item.status !== "open") return;
+        event.preventDefault();
+        window.open(focused.item.login.url, "_blank", "noopener,noreferrer");
+        return;
+    }
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The page takes the keyboard when it opens, so j/k work at once.
+  useEffect(() => {
+    pageRef.current?.focus();
+  }, []);
+
+  const focusedThread = focused === null ? null : threadOf(focused);
+
+  return (
+    <SidebarInset
+      {...workspaceAreaProps("inbox", 1)}
+      className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
+    >
+      <div className="flex min-h-0 flex-1 flex-col bg-background">
+        <WorkspacePageHeader electron={isElectron} reserveNativeControls className="bg-background">
+          <WorkspaceBreadcrumb ariaLabel={gt`Inbox breadcrumb`}>
+            <WorkspaceBreadcrumbItem current>
+              <h1 className="truncate">
+                <T>Inbox</T>
+              </h1>
+            </WorkspaceBreadcrumbItem>
+          </WorkspaceBreadcrumb>
+          <span className="text-muted-foreground text-xs">
+            {gt`${{ open: openEntries.length }} open`}
+          </span>
+        </WorkspacePageHeader>
+
+        <div
+          ref={pageRef}
+          tabIndex={-1}
+          onKeyDown={onKeyDown}
+          className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto outline-none"
+        >
+          <div className="mx-auto flex max-w-5xl flex-col gap-6 px-4 py-4 md:flex-row-reverse">
+            <main className="min-w-0 flex-1">
+              {focused === null ? (
+                <div className="flex flex-col items-center gap-2 py-16 text-center text-muted-foreground">
+                  <InboxIcon className="size-8" />
+                  <p>
+                    <T>Nothing needs you.</T>
+                  </p>
+                </div>
+              ) : (
+                <CardDetail
+                  key={focusedKey}
+                  entry={focused}
+                  selectedOptionId={picks.get(entryKey(focused)) ?? null}
+                  comment={comments.get(entryKey(focused)) ?? ""}
+                  error={errors.get(entryKey(focused)) ?? null}
+                  busy={busyKey === entryKey(focused)}
+                  commentRef={commentRef}
+                  onPick={(optionId) =>
+                    setPicks((current) => setIn(current, entryKey(focused), optionId))
+                  }
+                  onComment={(text) =>
+                    setComments((current) => setIn(current, entryKey(focused), text))
+                  }
+                  onSend={() => void run(focused, "answer")}
+                  onSkip={() => void run(focused, "skip")}
+                  onDismiss={() => void run(focused, "dismiss")}
+                  onOpenThread={
+                    focusedThread === null
+                      ? null
+                      : () => openThread(focused.environmentId, focusedThread)
+                  }
+                />
+              )}
+              <p className="mt-6 hidden text-muted-foreground text-xs md:block">
+                <T>
+                  j/k move · 1–9 pick · c comment · Enter send · s skip · d dismiss · o open thread
+                  · l open login page
+                </T>
+              </p>
+            </main>
+
+            <aside className="flex w-full shrink-0 flex-col gap-4 md:w-80">
+              {unreachable.length > 0 ? (
+                <p className="rounded-md bg-warning/8 px-2 py-1 text-warning-foreground text-xs">
+                  {gt`Could not reach: ${{ machines: unreachable.join(", ") }}`}
+                </p>
+              ) : null}
+              <nav className="flex flex-col gap-0.5">
+                {openEntries.map((entry) => (
+                  <CardRow
+                    key={entryKey(entry)}
+                    entry={entry}
+                    focused={entryKey(entry) === focusedKey}
+                    onFocus={() => setFocusKey(entryKey(entry))}
+                  />
+                ))}
+              </nav>
+              {closedEntries.length > 0 ? (
+                <div className="flex flex-col gap-0.5">
+                  <button
+                    type="button"
+                    className="px-2 text-left text-muted-foreground text-xs hover:text-foreground"
+                    onClick={() => setShowClosed((current) => !current)}
+                  >
+                    {showClosed
+                      ? gt`Hide closed today`
+                      : gt`Closed today (${{ closed: closedEntries.length }})`}
+                  </button>
+                  {showClosed
+                    ? closedEntries.map((entry) => (
+                        <CardRow
+                          key={entryKey(entry)}
+                          entry={entry}
+                          focused={entryKey(entry) === focusedKey}
+                          onFocus={() => setFocusKey(entryKey(entry))}
+                        />
+                      ))
+                    : null}
+                </div>
+              ) : null}
+              {threadQuestions.length > 0 ? (
+                <div className="flex flex-col gap-0.5">
+                  <h3 className="px-2 text-muted-foreground text-xs">
+                    <T>Questions waiting in threads</T>
+                  </h3>
+                  {threadQuestions.map((shell) => (
+                    <button
+                      key={`${shell.environmentId}:${shell.id}`}
+                      type="button"
+                      className="flex items-start gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/50"
+                      onClick={() => openThread(shell.environmentId, shell.id)}
+                    >
+                      <MessageCircleQuestionIcon className="mt-0.5 size-4 shrink-0" />
+                      <span className="line-clamp-2 min-w-0 flex-1">{shell.title}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              <PushSettings environmentId={localEnvironmentId} />
+            </aside>
+          </div>
+        </div>
+      </div>
+    </SidebarInset>
+  );
+}

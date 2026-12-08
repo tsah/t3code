@@ -1,0 +1,107 @@
+/**
+ * Fork-only: the Inbox page's rules, free of React — which card is focused, what a key does, and
+ * whether a card's answer can be sent.
+ */
+import type { ForkInboxEntry, ForkInboxItem, ForkInboxOption } from "@t3tools/contracts";
+
+export const entryKey = (entry: ForkInboxEntry): string =>
+  `${entry.environmentId}:${entry.item.id}`;
+
+/** The focused card: the one asked for if it is still listed, else the first open one. */
+export function focusedEntry(
+  entries: ReadonlyArray<ForkInboxEntry>,
+  key: string | null,
+): ForkInboxEntry | null {
+  if (key !== null) {
+    const found = entries.find((entry) => entryKey(entry) === key);
+    if (found !== undefined) return found;
+  }
+  return entries.find((entry) => entry.item.status === "open") ?? entries[0] ?? null;
+}
+
+/** The card `step` places away among `entries`, clamped to the ends. */
+export function stepFrom(
+  entries: ReadonlyArray<ForkInboxEntry>,
+  key: string | null,
+  step: number,
+): string | null {
+  if (entries.length === 0) return null;
+  const current = focusedEntry(entries, key);
+  const index = current === null ? 0 : entries.indexOf(current);
+  const next = entries[Math.min(entries.length - 1, Math.max(0, index + step))];
+  return next === undefined ? null : entryKey(next);
+}
+
+/** After a card closes: the next open card after it, else the first open one, else null. */
+export function nextOpenAfter(
+  entries: ReadonlyArray<ForkInboxEntry>,
+  closedKey: string,
+): string | null {
+  const index = entries.findIndex((entry) => entryKey(entry) === closedKey);
+  const after = entries
+    .slice(index + 1)
+    .concat(entries.slice(0, Math.max(0, index)))
+    .find((entry) => entry.item.status === "open" && entryKey(entry) !== closedKey);
+  return after === undefined ? null : entryKey(after);
+}
+
+/** Whether the card takes answers at all: open, and not just something to read. */
+export const isAnswerable = (item: ForkInboxItem): boolean =>
+  item.status === "open" && (item.kind === "decision" || item.kind === "question");
+
+/** Why the answer cannot be sent yet, or null when it can. */
+export function answerBlocker(
+  item: ForkInboxItem,
+  option: ForkInboxOption | null,
+  comment: string,
+): "closed" | "pick" | "comment" | null {
+  if (item.status !== "open") return "closed";
+  const hasComment = comment.trim() !== "";
+  if (option === null) return hasComment ? null : "pick";
+  if (option.requiresComment && !hasComment) return "comment";
+  return null;
+}
+
+export type InboxKeyAction =
+  | { readonly type: "move"; readonly step: number }
+  | { readonly type: "pick"; readonly index: number }
+  | { readonly type: "comment" }
+  | { readonly type: "send" }
+  | { readonly type: "skip" }
+  | { readonly type: "dismiss" }
+  | { readonly type: "openThread" }
+  | { readonly type: "openLogin" };
+
+/** What a key does on the page, outside the comment box. */
+export function keyAction(input: {
+  readonly key: string;
+  readonly modifier: boolean;
+}): InboxKeyAction | null {
+  if (input.modifier) return null;
+  switch (input.key) {
+    case "j":
+    case "ArrowDown":
+      return { type: "move", step: 1 };
+    case "k":
+    case "ArrowUp":
+      return { type: "move", step: -1 };
+    case "c":
+      return { type: "comment" };
+    case "Enter":
+      return { type: "send" };
+    case "s":
+      return { type: "skip" };
+    case "d":
+      return { type: "dismiss" };
+    case "o":
+      return { type: "openThread" };
+    case "l":
+      return { type: "openLogin" };
+  }
+  if (/^[1-9]$/.test(input.key)) return { type: "pick", index: Number(input.key) - 1 };
+  return null;
+}
+
+/** Open cards that ask the user to decide or sign in: the sidebar's count. */
+export const waitingCount = (entries: ReadonlyArray<ForkInboxEntry>): number =>
+  entries.filter((entry) => entry.item.status === "open" && entry.item.kind !== "info").length;

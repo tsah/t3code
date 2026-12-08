@@ -116,6 +116,11 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Fork-only: re-parenting a thread in the lineage tree.
   [WS_METHODS.forkThreadLinksAttach]: AuthOrchestrationOperateScope,
   [WS_METHODS.forkThreadLinksDetach]: AuthOrchestrationOperateScope,
+  // Fork-only: an Inbox answer is sent as the user's own message, like the composer's.
+  [WS_METHODS.forkInboxAnswer]: AuthOrchestrationOperateScope,
+  [WS_METHODS.forkInboxPushSubscribe]: AuthOrchestrationOperateScope,
+  [WS_METHODS.forkInboxPushUnsubscribe]: AuthOrchestrationOperateScope,
+  [WS_METHODS.forkInboxPushSettings]: AuthOrchestrationOperateScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

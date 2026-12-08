@@ -1,0 +1,178 @@
+import { describe, expect, it } from "@effect/vitest";
+import {
+  EnvironmentId,
+  type ForkInboxEntry,
+  type ForkInboxItem,
+  ThreadId,
+} from "@t3tools/contracts";
+
+import { pushMessage } from "./ForkInboxNotifier.ts";
+import {
+  answerMessageText,
+  applyUpdate,
+  cardFromPost,
+  compareEntries,
+  inQuietHours,
+  InboxInputError,
+  isExpired,
+} from "./inboxLogic.ts";
+
+const at = "2026-12-08T10:00:00.000Z";
+const worker = ThreadId.make("thread:worker");
+
+const card = (overrides: Partial<ForkInboxItem> = {}): ForkInboxItem => ({
+  ...cardFromPost({
+    id: "ibx_1",
+    post: {
+      kind: "decision",
+      title: "Merge PR 42?",
+      options: [
+        { id: "merge", label: "Merge", style: "primary" },
+        { id: "reject", label: "Reject", style: "danger", requiresComment: true },
+      ],
+      recommendation: "merge",
+    },
+    sourceThreadId: worker,
+    answerToThreadId: worker,
+    now: at,
+  }),
+  ...overrides,
+});
+
+describe("cardFromPost", () => {
+  it("fills defaults and keeps the options in order", () => {
+    const item = card();
+    expect(item.status).toBe("open");
+    expect(item.options.map((option) => [option.id, option.style, option.requiresComment])).toEqual(
+      [
+        ["merge", "primary", false],
+        ["reject", "danger", true],
+      ],
+    );
+    expect(item.body).toBe("");
+    expect(item.links).toEqual([]);
+    expect(item.resolution).toBeNull();
+  });
+
+  it("refuses a recommendation that is no option, repeated ids, and a login without its url", () => {
+    const post = (extra: object) => () =>
+      cardFromPost({
+        id: "x",
+        post: { kind: "decision", title: "T", ...extra },
+        sourceThreadId: null,
+        answerToThreadId: null,
+        now: at,
+      });
+    expect(post({ recommendation: "nope" })).toThrow(InboxInputError);
+    expect(
+      post({
+        options: [
+          { id: "a", label: "A" },
+          { id: "a", label: "B" },
+        ],
+      }),
+    ).toThrow(/repeated/);
+    expect(post({ kind: "login" })).toThrow(/login/);
+    expect(post({ expiresAt: "soon" })).toThrow(/ISO/);
+  });
+});
+
+describe("applyUpdate", () => {
+  it("drops a recommendation whose option was removed", () => {
+    const next = applyUpdate(
+      card(),
+      { id: "ibx_1", options: [{ id: "reject", label: "Reject" }] },
+      at,
+    );
+    expect(next.recommendation).toBeNull();
+    expect(next.title).toBe("Merge PR 42?");
+  });
+});
+
+describe("isExpired", () => {
+  it("is true only for an open card past its time", () => {
+    const expiring = card({ expiresAt: "2026-12-08T10:05:00.000Z" });
+    expect(isExpired(expiring, Date.parse("2026-12-08T10:04:59.000Z"))).toBe(false);
+    expect(isExpired(expiring, Date.parse("2026-12-08T10:05:00.000Z"))).toBe(true);
+    expect(isExpired({ ...expiring, status: "answered" }, Date.parse("2027-01-01T00:00:00Z"))).toBe(
+      false,
+    );
+  });
+});
+
+describe("compareEntries", () => {
+  const entry = (id: string, overrides: Partial<ForkInboxItem>): ForkInboxEntry => ({
+    environmentId: EnvironmentId.make("env"),
+    environmentLabel: "albatross",
+    item: card({ id, ...overrides }),
+  });
+
+  it("puts open logins first, then decisions by work held up and age, then closed newest first", () => {
+    const sorted = [
+      entry("closed-old", { status: "answered", updatedAt: "2026-12-08T09:00:00.000Z" }),
+      entry("info", { kind: "info" }),
+      entry("decision-new", { createdAt: "2026-12-08T11:00:00.000Z" }),
+      entry("decision-old", { createdAt: "2026-12-08T09:00:00.000Z" }),
+      entry("decision-blocking", { holdsUp: ["release", "deploy"] }),
+      entry("closed-new", { status: "skipped", updatedAt: "2026-12-08T12:00:00.000Z" }),
+      entry("login", { kind: "login" }),
+    ].sort(compareEntries);
+    expect(sorted.map((e) => e.item.id)).toEqual([
+      "login",
+      "decision-blocking",
+      "decision-old",
+      "decision-new",
+      "info",
+      "closed-new",
+      "closed-old",
+    ]);
+  });
+});
+
+describe("answerMessageText", () => {
+  it("starts with the line the automerge skill matches, then the comment and the card id", () => {
+    const item = card();
+    const reject = item.options[1] ?? null;
+    expect(
+      answerMessageText({ item, action: "answer", option: reject, comment: "  Tests are red.  " }),
+    ).toBe(
+      "[T3 Inbox] Merge PR 42?: Reject\n\nTests are red.\n\n(Inbox card ibx_1 · option: reject)",
+    );
+    expect(answerMessageText({ item, action: "skip", option: null, comment: null })).toBe(
+      "[T3 Inbox] Merge PR 42?: skipped\n\n(Inbox card ibx_1)",
+    );
+  });
+});
+
+describe("inQuietHours", () => {
+  const quiet = { enabled: true, start: "22:00", end: "07:30" };
+  it("spans midnight, and is off when disabled or malformed", () => {
+    expect(inQuietHours(quiet, 23 * 60)).toBe(true);
+    expect(inQuietHours(quiet, 3 * 60)).toBe(true);
+    expect(inQuietHours(quiet, 7 * 60 + 30)).toBe(false);
+    expect(inQuietHours(quiet, 12 * 60)).toBe(false);
+    expect(inQuietHours({ ...quiet, enabled: false }, 23 * 60)).toBe(false);
+    expect(inQuietHours({ ...quiet, start: "25:00" }, 23 * 60)).toBe(false);
+    expect(inQuietHours({ enabled: true, start: "09:00", end: "17:00" }, 12 * 60)).toBe(true);
+  });
+});
+
+describe("pushMessage", () => {
+  it("names a lone card, and bundles several into a count", () => {
+    const login = { kind: "login", title: "AWS prod read" };
+    const merge = { kind: "decision", title: "Merge PR 42?" };
+    expect(pushMessage([login], [login])).toMatchObject({
+      title: "Login request",
+      body: "AWS prod read",
+    });
+    expect(pushMessage([login, merge], [merge])).toMatchObject({
+      title: "2 cards waiting",
+      body: "Merge PR 42?",
+    });
+    const many = Array.from({ length: 5 }, (_, index) => ({
+      kind: "decision",
+      title: `c${index}`,
+    }));
+    expect(pushMessage(many, many).body).toBe("c0 · c1 · c2 and 2 more");
+  });
+});

@@ -1,0 +1,113 @@
+import { EnvironmentId, type ForkInboxEntry, type ForkInboxItem } from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  answerBlocker,
+  entryKey,
+  focusedEntry,
+  isAnswerable,
+  keyAction,
+  nextOpenAfter,
+  stepFrom,
+  waitingCount,
+} from "./inboxView";
+
+const item = (id: string, overrides: Partial<ForkInboxItem> = {}): ForkInboxItem => ({
+  id,
+  kind: "decision",
+  status: "open",
+  title: id,
+  body: "",
+  options: [
+    { id: "merge", label: "Merge", style: "primary", requiresComment: false },
+    { id: "reject", label: "Reject", style: "danger", requiresComment: true },
+  ],
+  recommendation: null,
+  links: [],
+  login: null,
+  sourceThreadId: null,
+  answerToThreadId: null,
+  dedupeKey: null,
+  supersedes: null,
+  holdsUp: [],
+  expiresAt: null,
+  createdAt: "2026-12-08T10:00:00.000Z",
+  updatedAt: "2026-12-08T10:00:00.000Z",
+  resolution: null,
+  ...overrides,
+});
+
+const entry = (id: string, overrides: Partial<ForkInboxItem> = {}): ForkInboxEntry => ({
+  environmentId: EnvironmentId.make("env"),
+  environmentLabel: "albatross",
+  item: item(id, overrides),
+});
+
+describe("focus", () => {
+  const entries = [
+    entry("a", { status: "answered" }),
+    entry("b"),
+    entry("c"),
+    entry("d", { status: "skipped" }),
+  ];
+
+  it("keeps the asked-for card, else the first open one", () => {
+    expect(focusedEntry(entries, "env:c")?.item.id).toBe("c");
+    expect(focusedEntry(entries, "env:gone")?.item.id).toBe("b");
+    expect(focusedEntry(entries, null)?.item.id).toBe("b");
+    expect(focusedEntry([], null)).toBeNull();
+  });
+
+  it("steps and clamps at the ends", () => {
+    expect(stepFrom(entries, "env:b", 1)).toBe("env:c");
+    expect(stepFrom(entries, "env:d", 1)).toBe("env:d");
+    expect(stepFrom(entries, "env:a", -1)).toBe("env:a");
+  });
+
+  it("after a card closes, moves to the next open one, wrapping round", () => {
+    expect(nextOpenAfter(entries, "env:b")).toBe("env:c");
+    expect(nextOpenAfter(entries, "env:c")).toBe("env:b");
+    expect(nextOpenAfter([entry("x")], "env:x")).toBeNull();
+  });
+});
+
+describe("answers", () => {
+  it("needs an option or a comment, and a comment for an option that asks for one", () => {
+    const card = item("a");
+    const [merge, reject] = card.options;
+    expect(answerBlocker(card, null, "")).toBe("pick");
+    expect(answerBlocker(card, null, "just this")).toBeNull();
+    expect(answerBlocker(card, merge ?? null, "")).toBeNull();
+    expect(answerBlocker(card, reject ?? null, "  ")).toBe("comment");
+    expect(answerBlocker(card, reject ?? null, "red tests")).toBeNull();
+    expect(answerBlocker({ ...card, status: "answered" }, merge ?? null, "")).toBe("closed");
+  });
+
+  it("takes answers only on open decisions and questions", () => {
+    expect(isAnswerable(item("a"))).toBe(true);
+    expect(isAnswerable(item("a", { kind: "question" }))).toBe(true);
+    expect(isAnswerable(item("a", { kind: "login" }))).toBe(false);
+    expect(isAnswerable(item("a", { kind: "info" }))).toBe(false);
+    expect(isAnswerable(item("a", { status: "expired" }))).toBe(false);
+  });
+
+  it("counts open cards other than info for the sidebar", () => {
+    expect(
+      waitingCount([entry("a"), entry("b", { kind: "info" }), entry("c", { status: "answered" })]),
+    ).toBe(1);
+    expect(entryKey(entry("a"))).toBe("env:a");
+  });
+});
+
+describe("keyAction", () => {
+  it("maps the review keys and ignores modified ones", () => {
+    expect(keyAction({ key: "j", modifier: false })).toEqual({ type: "move", step: 1 });
+    expect(keyAction({ key: "ArrowUp", modifier: false })).toEqual({ type: "move", step: -1 });
+    expect(keyAction({ key: "3", modifier: false })).toEqual({ type: "pick", index: 2 });
+    expect(keyAction({ key: "0", modifier: false })).toBeNull();
+    expect(keyAction({ key: "Enter", modifier: false })).toEqual({ type: "send" });
+    expect(keyAction({ key: "s", modifier: false })).toEqual({ type: "skip" });
+    expect(keyAction({ key: "l", modifier: false })).toEqual({ type: "openLogin" });
+    expect(keyAction({ key: "j", modifier: true })).toBeNull();
+  });
+});

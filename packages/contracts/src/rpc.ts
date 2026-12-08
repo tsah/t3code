@@ -209,6 +209,22 @@ import {
   WsForkThreadLinksDetachRpc,
   WsForkThreadLinksListRpc,
 } from "./forkThreadLinks.ts";
+import {
+  FORK_INBOX_ANSWER_METHOD,
+  FORK_INBOX_LIST_METHOD,
+  FORK_INBOX_PRESENCE_METHOD,
+  FORK_INBOX_PUSH_CONFIG_METHOD,
+  FORK_INBOX_PUSH_SETTINGS_METHOD,
+  FORK_INBOX_PUSH_SUBSCRIBE_METHOD,
+  FORK_INBOX_PUSH_UNSUBSCRIBE_METHOD,
+  WsForkInboxAnswerRpc,
+  WsForkInboxListRpc,
+  WsForkInboxPresenceRpc,
+  WsForkInboxPushConfigRpc,
+  WsForkInboxPushSettingsRpc,
+  WsForkInboxPushSubscribeRpc,
+  WsForkInboxPushUnsubscribeRpc,
+} from "./forkInbox.ts"; // Fork-only
 import { OrchestrationSearchThreadsError } from "./threadSearch.ts";
 import {
   ProviderMcpSignInCompleteInput,
@@ -799,6 +815,13 @@ export const WS_METHODS = {
   forkThreadLinksList: FORK_THREAD_LINKS_LIST_METHOD, // Fork-only
   forkThreadLinksAttach: FORK_THREAD_LINKS_ATTACH_METHOD, // Fork-only
   forkThreadLinksDetach: FORK_THREAD_LINKS_DETACH_METHOD, // Fork-only
+  forkInboxList: FORK_INBOX_LIST_METHOD, // Fork-only
+  forkInboxAnswer: FORK_INBOX_ANSWER_METHOD, // Fork-only
+  forkInboxPushConfig: FORK_INBOX_PUSH_CONFIG_METHOD, // Fork-only
+  forkInboxPushSubscribe: FORK_INBOX_PUSH_SUBSCRIBE_METHOD, // Fork-only
+  forkInboxPushUnsubscribe: FORK_INBOX_PUSH_UNSUBSCRIBE_METHOD, // Fork-only
+  forkInboxPushSettings: FORK_INBOX_PUSH_SETTINGS_METHOD, // Fork-only
+  forkInboxPresence: FORK_INBOX_PRESENCE_METHOD, // Fork-only
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -2977,4 +3000,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsForkThreadLinksListRpc, // Fork-only
   WsForkThreadLinksAttachRpc, // Fork-only
   WsForkThreadLinksDetachRpc, // Fork-only
+  WsForkInboxListRpc, // Fork-only
+  WsForkInboxAnswerRpc, // Fork-only
+  WsForkInboxPushConfigRpc, // Fork-only
+  WsForkInboxPushSubscribeRpc, // Fork-only
+  WsForkInboxPushUnsubscribeRpc, // Fork-only
+  WsForkInboxPushSettingsRpc, // Fork-only
+  WsForkInboxPresenceRpc, // Fork-only
 ).middleware(RpcScopeAuthorization);

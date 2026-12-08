@@ -1,0 +1,94 @@
+/**
+ * Fork-only: serves this environment's Inbox cards to the environment linked to it, and takes
+ * the user's answers from there. Only a peer link's own session is admitted — the token the
+ * linking server keeps in its secret store, never forwarded agent calls (those go to `/mcp`) —
+ * so no agent can answer a card as the user.
+ */
+import {
+  FORK_INBOX_LINK_ANSWER_ROUTE,
+  FORK_INBOX_LINK_ITEMS_ROUTE,
+  ForkInboxAnswerAction,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+
+import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
+import * as ServerSettings from "../../serverSettings.ts";
+import { answerLocal, storeOrFail } from "./ForkInbox.ts";
+
+const NO_STORE = { "cache-control": "no-store" };
+
+const refusal = (status: number, reason: string, message: string) =>
+  HttpServerResponse.jsonUnsafe({ error: reason, reason, message }, { status, headers: NO_STORE });
+
+/** A peer link's session, as on the thread relay: no browser origin, links turned on here. */
+const admitLink = Effect.gen(function* () {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  if (request.headers.origin !== undefined) {
+    return refusal(403, "unavailable", "Browsers cannot call this route.");
+  }
+  const auth = yield* EnvironmentAuth.EnvironmentAuth;
+  const client = yield* auth.authenticateMcpClient(request).pipe(Effect.option);
+  if (client._tag === "None") return refusal(401, "unavailable", "Not signed in.");
+  if (!client.value.peerLink) {
+    return refusal(403, "unavailable", "Only a linked T3 Code server may call this route.");
+  }
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const enabled = yield* settings.getSettings.pipe(
+    Effect.map((current) => current.linkedEnvironmentsEnabled),
+    Effect.orElseSucceed(() => false),
+  );
+  if (!enabled) return refusal(403, "unavailable", "Linked environments is off here.");
+  return { request, access: client.value.access };
+});
+
+const itemsRoute = HttpRouter.add(
+  "GET",
+  FORK_INBOX_LINK_ITEMS_ROUTE,
+  Effect.gen(function* () {
+    const admitted = yield* admitLink;
+    if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
+    const store = yield* storeOrFail.pipe(Effect.option);
+    if (store._tag === "None") return refusal(404, "unavailable", "No Inbox here.");
+    const items = yield* store.value.list.pipe(Effect.option);
+    if (items._tag === "None") return refusal(500, "unavailable", "Reading the Inbox failed.");
+    return HttpServerResponse.jsonUnsafe({ items: items.value }, { headers: NO_STORE });
+  }),
+);
+
+const decodeAnswer = Schema.decodeUnknownOption(
+  Schema.Struct({
+    id: Schema.String,
+    action: ForkInboxAnswerAction,
+    optionId: Schema.optional(Schema.String),
+    comment: Schema.optional(Schema.String),
+  }),
+);
+
+const answerRoute = HttpRouter.add(
+  "POST",
+  FORK_INBOX_LINK_ANSWER_ROUTE,
+  Effect.gen(function* () {
+    const admitted = yield* admitLink;
+    if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
+    // A read-only link may list cards but not answer them.
+    if (admitted.access === "read-only") {
+      return refusal(403, "unavailable", "This link is read-only here.");
+    }
+    const body = yield* admitted.request.json.pipe(Effect.option);
+    const input = body._tag === "Some" ? decodeAnswer(body.value) : null;
+    if (input === null || input._tag === "None") {
+      return refusal(400, "invalid", "The answer is not valid.");
+    }
+    const answered = yield* answerLocal(input.value).pipe(Effect.result);
+    if (answered._tag === "Failure") {
+      const error = answered.failure;
+      return refusal(error.reason === "not_found" ? 404 : 409, error.reason, error.message);
+    }
+    return HttpServerResponse.jsonUnsafe({ item: answered.success }, { headers: NO_STORE });
+  }),
+);
+
+export const layer = Layer.mergeAll(itemsRoute, answerRoute);

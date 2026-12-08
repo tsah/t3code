@@ -85,6 +85,7 @@ T3 Code is an open-source control plane for coding agents. It gives the coding a
 - [Keyboard focus](./keyboard-focus.md) — Full keyboard workspace navigation (`F6`, sidebar, and settings).
 - [Annotate replies](./annotate.md) — Quote and comment on assistant replies with vim-style keys (fork-only).
 - [Fork self-update](./fork-self-update.md) — The locally built fork app builds new `tsah/fork` commits and restarts into them (fork-only).
+- [Inbox](./inbox.md) — One page for decisions, questions and sign-ins agents and scripts are waiting on, with phone notifications (fork-only).
 
 ### Providers
 
