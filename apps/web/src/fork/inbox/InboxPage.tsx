@@ -159,8 +159,8 @@ function CardRow({
     >
       <KindIcon kind={item.kind} className="mt-0.5" />
       <span className="min-w-0 flex-1">
-        <span className="line-clamp-2">{item.title}</span>
-        <span className="text-muted-foreground text-xs">
+        <span className="block truncate">{item.title}</span>
+        <span className="block truncate text-muted-foreground text-xs">
           {entry.environmentLabel}
           {open ? null : ` · ${statusLabel(item.status)}`}
           {open && item.holdsUp.length > 0 ? ` · ${item.holdsUp.join(", ")}` : null}
@@ -217,7 +217,7 @@ function CardDetail({
   };
 
   return (
-    <article className="flex flex-col gap-4">
+    <article className="flex flex-col gap-5 rounded-xl border bg-card p-6 shadow-xs sm:p-8">
       <header className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
           <Badge
@@ -718,10 +718,10 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
           ref={pageRef}
           tabIndex={-1}
           onKeyDown={onKeyDown}
-          className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto outline-none"
+          className="flex min-h-0 flex-1 flex-col overflow-y-auto outline-none md:flex-row-reverse md:overflow-hidden"
         >
-          <div className="mx-auto flex max-w-5xl flex-col gap-6 px-4 py-4 md:flex-row-reverse">
-            <main className="min-w-0 flex-1">
+          <main className="scrollbar-gutter-both min-w-0 flex-1 px-4 py-6 md:overflow-y-auto md:px-8">
+            <div className="mx-auto flex min-h-full w-full max-w-(--chat-content-max-width) flex-col justify-center gap-3">
               {focused === null ? (
                 <div className="flex flex-col items-center gap-2 py-16 text-center text-muted-foreground">
                   <InboxIcon className="size-8" />
@@ -730,98 +730,105 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
                   </p>
                 </div>
               ) : (
-                <CardDetail
-                  key={focusedKey}
-                  entry={focused}
-                  selectedOptionId={picks.get(entryKey(focused)) ?? null}
-                  comment={comments.get(entryKey(focused)) ?? ""}
-                  error={errors.get(entryKey(focused)) ?? null}
-                  busy={busyKey === entryKey(focused)}
-                  commentRef={commentRef}
-                  onPick={(optionId) =>
-                    setPicks((current) => setIn(current, entryKey(focused), optionId))
-                  }
-                  onComment={(text) =>
-                    setComments((current) => setIn(current, entryKey(focused), text))
-                  }
-                  onSend={() => void run(focused, "answer")}
-                  onSkip={() => void run(focused, "skip")}
-                  onDismiss={() => void run(focused, "dismiss")}
-                  onOpenThread={
-                    focusedThread === null
-                      ? null
-                      : () => openThread(focused.environmentId, focusedThread)
-                  }
-                />
+                <>
+                  {focused.item.status === "open" && openEntries.length > 1 ? (
+                    <p className="text-muted-foreground text-xs">
+                      {gt`${{ position: openEntries.indexOf(focused) + 1 }} of ${{ total: openEntries.length }} open`}
+                    </p>
+                  ) : null}
+                  <CardDetail
+                    key={focusedKey}
+                    entry={focused}
+                    selectedOptionId={picks.get(entryKey(focused)) ?? null}
+                    comment={comments.get(entryKey(focused)) ?? ""}
+                    error={errors.get(entryKey(focused)) ?? null}
+                    busy={busyKey === entryKey(focused)}
+                    commentRef={commentRef}
+                    onPick={(optionId) =>
+                      setPicks((current) => setIn(current, entryKey(focused), optionId))
+                    }
+                    onComment={(text) =>
+                      setComments((current) => setIn(current, entryKey(focused), text))
+                    }
+                    onSend={() => void run(focused, "answer")}
+                    onSkip={() => void run(focused, "skip")}
+                    onDismiss={() => void run(focused, "dismiss")}
+                    onOpenThread={
+                      focusedThread === null
+                        ? null
+                        : () => openThread(focused.environmentId, focusedThread)
+                    }
+                  />
+                </>
               )}
-              <p className="mt-6 hidden text-muted-foreground text-xs md:block">
+              <p className="hidden text-center text-muted-foreground text-xs md:block">
                 <T>
                   j/k move · 1–9 pick · c comment · Enter send · s skip · d dismiss · o open thread
                   · l open login page
                 </T>
               </p>
-            </main>
+            </div>
+          </main>
 
-            <aside className="flex w-full shrink-0 flex-col gap-4 md:w-80">
-              {unreachable.length > 0 ? (
-                <p className="rounded-md bg-warning/8 px-2 py-1 text-warning-foreground text-xs">
-                  {gt`Could not reach: ${{ machines: unreachable.join(", ") }}`}
-                </p>
-              ) : null}
-              <nav className="flex flex-col gap-0.5">
-                {openEntries.map((entry) => (
-                  <CardRow
-                    key={entryKey(entry)}
-                    entry={entry}
-                    focused={entryKey(entry) === focusedKey}
-                    onFocus={() => setFocusKey(entryKey(entry))}
-                  />
-                ))}
-              </nav>
-              {closedEntries.length > 0 ? (
-                <div className="flex flex-col gap-0.5">
-                  <button
-                    type="button"
-                    className="px-2 text-left text-muted-foreground text-xs hover:text-foreground"
-                    onClick={() => setShowClosed((current) => !current)}
-                  >
-                    {showClosed
-                      ? gt`Hide closed today`
-                      : gt`Closed today (${{ closed: closedEntries.length }})`}
-                  </button>
+          <aside className="flex w-full shrink-0 flex-col gap-4 border-t px-3 py-4 md:w-72 md:overflow-y-auto md:border-t-0 md:border-r">
+            {unreachable.length > 0 ? (
+              <p className="rounded-md bg-warning/8 px-2 py-1 text-warning-foreground text-xs">
+                {gt`Could not reach: ${{ machines: unreachable.join(", ") }}`}
+              </p>
+            ) : null}
+            <nav className="flex flex-col gap-0.5">
+              {openEntries.map((entry) => (
+                <CardRow
+                  key={entryKey(entry)}
+                  entry={entry}
+                  focused={entryKey(entry) === focusedKey}
+                  onFocus={() => setFocusKey(entryKey(entry))}
+                />
+              ))}
+            </nav>
+            {closedEntries.length > 0 ? (
+              <div className="flex flex-col gap-0.5">
+                <button
+                  type="button"
+                  className="px-2 text-left text-muted-foreground text-xs hover:text-foreground"
+                  onClick={() => setShowClosed((current) => !current)}
+                >
                   {showClosed
-                    ? closedEntries.map((entry) => (
-                        <CardRow
-                          key={entryKey(entry)}
-                          entry={entry}
-                          focused={entryKey(entry) === focusedKey}
-                          onFocus={() => setFocusKey(entryKey(entry))}
-                        />
-                      ))
-                    : null}
-                </div>
-              ) : null}
-              {threadQuestions.length > 0 ? (
-                <div className="flex flex-col gap-0.5">
-                  <h3 className="px-2 text-muted-foreground text-xs">
-                    <T>Questions waiting in threads</T>
-                  </h3>
-                  {threadQuestions.map((shell) => (
-                    <button
-                      key={`${shell.environmentId}:${shell.id}`}
-                      type="button"
-                      className="flex items-start gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/50"
-                      onClick={() => openThread(shell.environmentId, shell.id)}
-                    >
-                      <MessageCircleQuestionIcon className="mt-0.5 size-4 shrink-0" />
-                      <span className="line-clamp-2 min-w-0 flex-1">{shell.title}</span>
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-              <PushSettings environmentId={localEnvironmentId} />
-            </aside>
-          </div>
+                    ? gt`Hide closed today`
+                    : gt`Closed today (${{ closed: closedEntries.length }})`}
+                </button>
+                {showClosed
+                  ? closedEntries.map((entry) => (
+                      <CardRow
+                        key={entryKey(entry)}
+                        entry={entry}
+                        focused={entryKey(entry) === focusedKey}
+                        onFocus={() => setFocusKey(entryKey(entry))}
+                      />
+                    ))
+                  : null}
+              </div>
+            ) : null}
+            {threadQuestions.length > 0 ? (
+              <div className="flex flex-col gap-0.5">
+                <h3 className="px-2 text-muted-foreground text-xs">
+                  <T>Questions waiting in threads</T>
+                </h3>
+                {threadQuestions.map((shell) => (
+                  <button
+                    key={`${shell.environmentId}:${shell.id}`}
+                    type="button"
+                    className="flex items-start gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/50"
+                    onClick={() => openThread(shell.environmentId, shell.id)}
+                  >
+                    <MessageCircleQuestionIcon className="mt-0.5 size-4 shrink-0" />
+                    <span className="line-clamp-2 min-w-0 flex-1">{shell.title}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            <PushSettings environmentId={localEnvironmentId} />
+          </aside>
         </div>
       </div>
     </SidebarInset>

@@ -24706,6 +24706,7 @@
   "99474203555c6a24": "Quiet hours end",
   "ac3d04e35a4eb28b": "Inbox breadcrumb",
   "a1d046a5595cda93": [["open"], " open"],
+  "c76d780d3d03df19": [["position"], " of ", ["total"], " open"],
   "c625bc7d8a6a86b7": ["Could not reach: ", ["machines"]],
   "e8892f408a7fd5be": "Hide closed today",
   "2ccc1eff4247a43d": ["Closed today (", ["closed"], ")"],
