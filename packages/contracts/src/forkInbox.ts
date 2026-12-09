@@ -91,6 +91,8 @@ export const ForkInboxItem = Schema.Struct({
   /** Other threads the card is about (such as the worker a manager posts for). */
   aboutThreadIds: Schema.Array(ThreadId).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   expiresAt: Schema.NullOr(IsoDateTime),
+  /** The user put the card away until then; it stays open. Past times mean it is back. */
+  snoozedUntil: Schema.NullOr(IsoDateTime).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   resolution: Schema.NullOr(ForkInboxResolution),
@@ -150,7 +152,7 @@ export const ForkInboxUpdateInput = Schema.Struct({
 export type ForkInboxUpdateInput = typeof ForkInboxUpdateInput.Type;
 
 /** The user's answer from the Inbox. */
-export const ForkInboxAnswerAction = Schema.Literals(["answer", "skip", "dismiss"]);
+export const ForkInboxAnswerAction = Schema.Literals(["answer", "skip", "dismiss", "snooze"]);
 export type ForkInboxAnswerAction = typeof ForkInboxAnswerAction.Type;
 
 export const ForkInboxAnswerInput = Schema.Struct({
@@ -159,6 +161,8 @@ export const ForkInboxAnswerInput = Schema.Struct({
   action: ForkInboxAnswerAction,
   optionId: Schema.optional(Schema.String),
   comment: Schema.optional(Schema.String),
+  /** For `snooze`: when the card comes back; null wakes it now. */
+  snoozeUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
 });
 export type ForkInboxAnswerInput = typeof ForkInboxAnswerInput.Type;
 

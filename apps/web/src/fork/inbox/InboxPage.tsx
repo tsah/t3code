@@ -15,6 +15,7 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import {
+  AlarmClockIcon,
   BellIcon,
   BellOffIcon,
   CircleCheckIcon,
@@ -53,6 +54,7 @@ import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { AnnotateSurface } from "../annotate/AnnotateMode";
 import type { Annotation } from "../annotate/annotate.logic";
 import { discardAnnotations } from "../annotate/annotateStore";
+import { useInboxClock } from "./inboxClock";
 import { currentSubscription, deviceLabel, pushSupport, subscribe, unsubscribe } from "./inboxPush";
 import {
   forkInboxAnswer,
@@ -68,6 +70,10 @@ import {
   answerBlocker,
   canAnnotate,
   entryKey,
+  isSnoozed,
+  SNOOZE_CHOICES,
+  type SnoozeChoice,
+  snoozeUntil,
   focusedEntry,
   isAnswerable,
   keyAction,
@@ -196,6 +202,10 @@ function CardDetail({
   onDismiss,
   onOpenThread,
   onAnnotate,
+  snoozedUntil,
+  snoozeMenuOpen,
+  onSnooze,
+  onSnoozeChoice,
 }: {
   entry: ForkInboxEntry;
   selectedOptionId: string | null;
@@ -205,12 +215,18 @@ function CardDetail({
   commentRef: React.RefObject<HTMLTextAreaElement | null>;
   onPick: (optionId: string) => void;
   onComment: (text: string) => void;
-  /** `openThread`: also go to the thread to follow the reply. */
+  /** `openThread`: also go to the thread to follow the reply, when the answer has a comment. */
   onSend: (openThread: boolean) => void;
   onSkip: () => void;
   onDismiss: () => void;
   onOpenThread: (() => void) | null;
   onAnnotate: (() => void) | null;
+  /** When the card comes back, while it is snoozed. */
+  snoozedUntil: string | null;
+  snoozeMenuOpen: boolean;
+  /** Opens the snooze choices, or wakes a snoozed card. */
+  onSnooze: () => void;
+  onSnoozeChoice: (choice: SnoozeChoice) => void;
 }) {
   const gt = useGT();
   const kindLabel = useKindLabel();
@@ -220,6 +236,14 @@ function CardDetail({
   const answerable = isAnswerable(item);
   const option = item.options.find((candidate) => candidate.id === selectedOptionId) ?? null;
   const blocker = answerBlocker(item, option, comment);
+  const snoozeChoiceLabel = (choice: SnoozeChoice) =>
+    choice === "later"
+      ? gt`In 3 hours`
+      : choice === "tomorrow"
+        ? gt`Tomorrow 9:00`
+        : gt`Monday 9:00`;
+  // A comment starts a discussion: sending it opens the thread. A plain option pick does not.
+  const discussing = onOpenThread !== null && comment.trim() !== "";
 
   const onCommentKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
@@ -347,17 +371,17 @@ function CardDetail({
             onKeyDown={onCommentKey}
             placeholder={
               option?.requiresComment === true
-                ? gt`Say why (required). ⌘/Ctrl+Enter sends and opens the thread; add Shift to stay here.`
-                : gt`Comment (optional). ⌘/Ctrl+Enter sends and opens the thread; add Shift to stay here.`
+                ? gt`Say why (required). ⌘/Ctrl+Enter sends and opens the thread to discuss; add Shift to stay here.`
+                : gt`Comment (optional) to start a discussion. ⌘/Ctrl+Enter sends and opens the thread; add Shift to stay here.`
             }
             rows={3}
           />
           <div className="flex flex-wrap items-center gap-2">
             <Button disabled={blocker !== null || busy} onClick={() => onSend(true)}>
-              {onOpenThread === null ? <T>Send</T> : <T>Send and open thread</T>}
+              {discussing ? <T>Start discussion</T> : <T>Send</T>}
               <Kbd>↵</Kbd>
             </Button>
-            {onOpenThread !== null ? (
+            {discussing ? (
               <Button
                 variant="outline"
                 disabled={blocker !== null || busy}
@@ -432,6 +456,50 @@ function CardDetail({
           ) : null}
         </div>
       )}
+      {open ? (
+        <div className="flex flex-wrap items-center gap-2 border-t pt-4 text-sm">
+          {snoozedUntil !== null ? (
+            <>
+              <span className="text-muted-foreground">
+                {gt`Snoozed until ${{ until: formatSnoozeTime(snoozedUntil) }}`}
+              </span>
+              <Button variant="ghost-muted" size="sm" disabled={busy} onClick={onSnooze}>
+                <AlarmClockIcon />
+                <T>Wake now</T>
+                <Kbd>z</Kbd>
+              </Button>
+            </>
+          ) : snoozeMenuOpen ? (
+            <>
+              <span className="text-muted-foreground">
+                <T>Snooze until</T>
+              </span>
+              {SNOOZE_CHOICES.map((choice, index) => (
+                <Button
+                  key={choice}
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => onSnoozeChoice(choice)}
+                >
+                  <Kbd>{index + 1}</Kbd>
+                  {snoozeChoiceLabel(choice)}
+                </Button>
+              ))}
+              <Button variant="ghost-muted" size="sm" onClick={onSnooze}>
+                <T>Cancel</T>
+                <Kbd>Esc</Kbd>
+              </Button>
+            </>
+          ) : (
+            <Button variant="ghost-muted" size="sm" disabled={busy} onClick={onSnooze}>
+              <AlarmClockIcon />
+              <T>Snooze</T>
+              <Kbd>z</Kbd>
+            </Button>
+          )}
+        </div>
+      ) : null}
       {error !== null ? <p className="text-destructive-foreground text-sm">{error}</p> : null}
     </article>
   );
@@ -568,6 +636,13 @@ function PushSettings({ environmentId }: { environmentId: EnvironmentId }) {
   );
 }
 
+const formatSnoozeTime = (iso: string): string =>
+  new Date(iso).toLocaleString(undefined, {
+    weekday: "short",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+
 /** Annotation drafts for a card are kept under this key until sent or discarded. */
 const annotateDraftKey = (entry: ForkInboxEntry): string => `inbox:${entryKey(entry)}`;
 
@@ -597,8 +672,8 @@ function CardAnnotate({
         onSend(annotations, primary);
         return true;
       }}
-      sendLabel={gt`Send and open thread`}
-      sendHint={gt`send and open thread`}
+      sendLabel={gt`Start discussion`}
+      sendHint={gt`send and open the thread`}
       secondaryLabel={gt`Send, stay here`}
       secondaryHint={gt`send, stay here`}
     />
@@ -637,14 +712,24 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [showClosed, setShowClosed] = useState(false);
   const [annotatingKey, setAnnotatingKey] = useState<string | null>(null);
+  const [snoozeMenuKey, setSnoozeMenuKey] = useState<string | null>(null);
+  const nowMs = useInboxClock();
   const cardPaneRef = useRef<HTMLElement | null>(null);
   const commentRef = useRef<HTMLTextAreaElement | null>(null);
   const pageRef = useRef<HTMLDivElement | null>(null);
 
-  const openEntries = entries.filter((entry) => entry.item.status === "open");
+  const openEntries = entries.filter(
+    (entry) => entry.item.status === "open" && !isSnoozed(entry.item, nowMs),
+  );
+  const snoozedEntries = entries.filter(
+    (entry) => entry.item.status === "open" && isSnoozed(entry.item, nowMs),
+  );
   const closedEntries = entries.filter((entry) => entry.item.status !== "open");
   const navigable = showClosed ? entries : openEntries;
-  const focused = focusedEntry(navigable, focusKey);
+  // A snoozed card shows only when picked from its list; h/l move among the others.
+  const focused =
+    snoozedEntries.find((entry) => entryKey(entry) === focusKey) ??
+    focusedEntry(navigable, focusKey);
   const focusedKey = focused === null ? null : entryKey(focused);
   const annotating =
     annotatingKey === null
@@ -707,7 +792,8 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
       setComments((current) => setIn(current, key, undefined));
       if (options.annotations !== undefined) discardAnnotations(annotateDraftKey(entry));
       const threadId = threadOf(entry);
-      if (options.openThread === true && threadId !== null) {
+      // Only a comment or annotations start a discussion worth following in the thread.
+      if (options.openThread === true && comment.trim() !== "" && threadId !== null) {
         openThread(entry.environmentId, threadId);
       } else {
         pageRef.current?.focus();
@@ -722,6 +808,42 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
 
   const threadOf = (entry: ForkInboxEntry) =>
     entry.item.answerToThreadId ?? entry.item.sourceThreadId;
+
+  /** Snoozes a card until `until`, or wakes it with null. */
+  const snooze = async (entry: ForkInboxEntry, until: Date | null) => {
+    const key = entryKey(entry);
+    setSnoozeMenuKey(null);
+    setBusyKey(key);
+    setErrors((current) => setIn(current, key, undefined));
+    const result = await answerCommand({
+      environmentId: localEnvironmentId,
+      input: {
+        environmentId: entry.environmentId,
+        id: entry.item.id,
+        action: "snooze",
+        snoozeUntil: until === null ? null : until.toISOString(),
+      },
+    });
+    setBusyKey(null);
+    if (result._tag === "Success") {
+      setFocusKey(until === null ? key : nextOpenAfter(openEntries, key));
+      pageRef.current?.focus();
+    } else {
+      setErrors((current) =>
+        setIn(current, key, formatEnvironmentQueryError(result.cause, resolve)),
+      );
+    }
+    appAtomRegistry.refresh(forkInboxList({ environmentId: localEnvironmentId, input: {} }));
+  };
+
+  const toggleSnooze = (entry: ForkInboxEntry) => {
+    if (isSnoozed(entry.item, nowMs)) {
+      void snooze(entry, null);
+      return;
+    }
+    const key = entryKey(entry);
+    setSnoozeMenuKey((current) => (current === key ? null : key));
+  };
 
   const sendAnnotations = (
     entry: ForkInboxEntry,
@@ -741,6 +863,24 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
     if (annotatingKey !== null) return;
     const target = event.target as HTMLElement;
     if (target.closest("textarea, input, [contenteditable=true]")) return;
+    if (
+      focused !== null &&
+      snoozeMenuKey === entryKey(focused) &&
+      !event.metaKey &&
+      !event.ctrlKey
+    ) {
+      const choice = SNOOZE_CHOICES[Number(event.key) - 1];
+      if (choice !== undefined) {
+        event.preventDefault();
+        void snooze(focused, snoozeUntil(choice, nowMs));
+        return;
+      }
+      if (event.key === "Escape" || event.key === "z") {
+        event.preventDefault();
+        setSnoozeMenuKey(null);
+        return;
+      }
+    }
     const action = keyAction({
       key: event.key,
       modifier: event.metaKey || event.ctrlKey || event.altKey,
@@ -780,6 +920,11 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
         if (!isAnswerable(focused.item)) return;
         event.preventDefault();
         void run(focused, "answer", { openThread: action.openThread });
+        return;
+      case "snooze":
+        if (focused.item.status !== "open") return;
+        event.preventDefault();
+        toggleSnooze(focused);
         return;
       case "annotate":
         if (!canAnnotate(focused.item)) return;
@@ -889,14 +1034,18 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
                     onAnnotate={
                       canAnnotate(focused.item) ? () => setAnnotatingKey(entryKey(focused)) : null
                     }
+                    snoozedUntil={isSnoozed(focused.item, nowMs) ? focused.item.snoozedUntil : null}
+                    snoozeMenuOpen={snoozeMenuKey === entryKey(focused)}
+                    onSnooze={() => toggleSnooze(focused)}
+                    onSnoozeChoice={(choice) => void snooze(focused, snoozeUntil(choice, nowMs))}
                   />
                 </>
               )}
               <p className="hidden text-center text-muted-foreground text-xs md:block">
                 <T>
-                  j/k scroll · h/l previous/next card · 1–9 pick · c comment · Enter send and open
-                  thread · Shift+Enter send and stay · a annotate · s skip · d dismiss · o open
-                  thread · g open login page
+                  j/k scroll · h/l previous/next card · 1–9 pick · c comment · Enter send (with a
+                  comment, also opens the thread) · Shift+Enter send and stay · a annotate · z
+                  snooze · s skip · d dismiss · o open thread · g open login page
                 </T>
               </p>
             </div>
@@ -918,6 +1067,21 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
                 />
               ))}
             </nav>
+            {snoozedEntries.length > 0 ? (
+              <div className="flex flex-col gap-0.5">
+                <h3 className="px-2 text-muted-foreground text-xs">
+                  {gt`Snoozed (${{ count: snoozedEntries.length }})`}
+                </h3>
+                {snoozedEntries.map((entry) => (
+                  <CardRow
+                    key={entryKey(entry)}
+                    entry={entry}
+                    focused={entryKey(entry) === focusedKey}
+                    onFocus={() => setFocusKey(entryKey(entry))}
+                  />
+                ))}
+              </div>
+            ) : null}
             {closedEntries.length > 0 ? (
               <div className="flex flex-col gap-0.5">
                 <button

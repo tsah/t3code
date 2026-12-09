@@ -12,7 +12,7 @@ import * as Schema from "effect/Schema";
 
 import { closeCardsOfDoneThreads, listEntries } from "./ForkInbox.ts";
 import { ForkInboxStore } from "./ForkInboxStore.ts";
-import { inQuietHours, localMinutesOfDay, NOTIFYING_KINDS } from "./inboxLogic.ts";
+import { inQuietHours, isSnoozed, localMinutesOfDay, NOTIFYING_KINDS } from "./inboxLogic.ts";
 import { createVapidJwk, sendPush, vapidKeysFrom } from "./webPush.ts";
 
 const TICK = Duration.seconds(15);
@@ -68,12 +68,20 @@ export const pushMessage = (
 const tick = Effect.fn("ForkInboxNotifier.tick")(function* (store: ForkInboxStore["Service"]) {
   yield* closeCardsOfDoneThreads(store);
   const { entries } = yield* listEntries;
+  const nowMs = yield* Clock.currentTimeMillis;
   const open = entries.filter(
-    (entry) => entry.item.status === "open" && NOTIFYING_KINDS.has(entry.item.kind),
+    (entry) =>
+      entry.item.status === "open" &&
+      NOTIFYING_KINDS.has(entry.item.kind) &&
+      !isSnoozed(entry.item, nowMs),
   );
   if (open.length === 0) return;
   const notified = yield* store.notifiedKeys;
-  const keyOf = (entry: (typeof open)[number]) => `${entry.environmentId}:${entry.item.id}`;
+  // A card back from a snooze gets a new key, so it notifies again.
+  const keyOf = (entry: (typeof open)[number]) =>
+    entry.item.snoozedUntil === null
+      ? `${entry.environmentId}:${entry.item.id}`
+      : `${entry.environmentId}:${entry.item.id}@${entry.item.snoozedUntil}`;
   const fresh = open.filter((entry) => !notified.has(keyOf(entry)));
   if (fresh.length === 0) return;
 

@@ -29,6 +29,7 @@ export const answer = (input: {
   readonly action: ForkInboxAnswerAction;
   readonly optionId?: string | undefined;
   readonly comment?: string | undefined;
+  readonly snoozeUntil?: string | null | undefined;
 }) => answerForRpc(input);
 
 export const pushConfig = Effect.gen(function* () {

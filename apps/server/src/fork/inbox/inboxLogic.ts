@@ -100,6 +100,7 @@ export const cardFromPost = (input: {
     holdsUp: post.holdsUp ?? [],
     aboutThreadIds: [...new Set(post.aboutThreads ?? [])],
     expiresAt,
+    snoozedUntil: null,
     createdAt: input.now,
     updatedAt: input.now,
     resolution: null,
@@ -114,6 +115,8 @@ export const repostOnto = (
 ): ForkInboxItem => ({
   ...fresh,
   id: existing.id,
+  // A snooze is the user's; a new version of the card does not undo it.
+  snoozedUntil: existing.snoozedUntil,
   createdAt: existing.createdAt,
   updatedAt: now,
 });
@@ -242,3 +245,7 @@ export const isThreadDone = (
   shell.settledOverride === "settled" ||
   shell.archivedAt !== null ||
   shell.deletedAt !== null;
+
+/** Whether the user put the card away and its time has not come yet. */
+export const isSnoozed = (item: ForkInboxItem, nowMs: number): boolean =>
+  item.snoozedUntil !== null && Date.parse(item.snoozedUntil) > nowMs;

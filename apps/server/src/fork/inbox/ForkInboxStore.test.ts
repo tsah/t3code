@@ -266,3 +266,34 @@ it.effect(
     }).pipe(Effect.provide(Layer.merge(freshStore(), threads)));
   },
 );
+
+it.effect("a snooze keeps the card open, survives a repost, and wakes with null", () => {
+  const sends: Array<Record<string, unknown>> = [];
+  return Effect.gen(function* () {
+    const store = yield* ForkInboxStore;
+    const card = yield* store.post({
+      post: { ...decision, dedupeKey: "pr-42" },
+      sourceThreadId: worker,
+      answerToThreadId: worker,
+    });
+    const missing = yield* answerLocal({ id: card.id, action: "snooze" }).pipe(Effect.flip);
+    expect(missing.reason).toBe("invalid");
+
+    const until = "2026-12-10T08:00:00.000Z";
+    const snoozed = yield* answerLocal({ id: card.id, action: "snooze", snoozeUntil: until });
+    expect(snoozed.status).toBe("open");
+    expect(snoozed.snoozedUntil).toBe(until);
+
+    const reposted = yield* store.post({
+      post: { ...decision, title: "Merge PR 42 (rebased)?", dedupeKey: "pr-42" },
+      sourceThreadId: worker,
+      answerToThreadId: worker,
+    });
+    expect(reposted.snoozedUntil).toBe(until);
+
+    const woken = yield* answerLocal({ id: card.id, action: "snooze", snoozeUntil: null });
+    expect(woken.snoozedUntil).toBeNull();
+    // A snooze sends nothing to the thread.
+    expect(sends).toEqual([]);
+  }).pipe(Effect.provide(Layer.merge(freshStore(), threadsLayer(sends, { value: false }))));
+});

@@ -78,6 +78,11 @@ export class ForkInboxStore extends Context.Service<
       readonly status: Exclude<ForkInboxStatus, "open">;
       readonly resolution: ForkInboxResolution;
     }) => Effect.Effect<ForkInboxItem, StoreError | InputError>;
+    /** Puts an open card away until `until`, or brings it back now with null. */
+    readonly snooze: (input: {
+      readonly id: string;
+      readonly until: string | null;
+    }) => Effect.Effect<ForkInboxItem, StoreError | InputError>;
     /** Opens a card again after its answer could not be delivered. */
     readonly reopen: (id: string) => Effect.Effect<void, StoreError>;
     readonly get: (id: string) => Effect.Effect<ForkInboxItem | null, StoreError>;
@@ -307,6 +312,22 @@ const make = Effect.gen(function* () {
       )
       .pipe(Effect.withSpan("ForkInboxStore.close"));
 
+  const snooze: ForkInboxStore["Service"]["snooze"] = (input) =>
+    writes
+      .withPermits(1)(
+        Effect.gen(function* () {
+          const item = yield* openItem(input.id);
+          const next: ForkInboxItem = {
+            ...item,
+            snoozedUntil: input.until,
+            updatedAt: yield* nowIso,
+          };
+          yield* write(next);
+          return next;
+        }),
+      )
+      .pipe(Effect.withSpan("ForkInboxStore.snooze"));
+
   const reopen: ForkInboxStore["Service"]["reopen"] = (id) =>
     writes.withPermits(1)(
       Effect.gen(function* () {
@@ -432,6 +453,7 @@ const make = Effect.gen(function* () {
     post,
     update,
     close,
+    snooze,
     reopen,
     get: getUnlocked,
     list,

@@ -73,6 +73,7 @@ export type InboxKeyAction =
   | { readonly type: "dismiss" }
   | { readonly type: "openThread" }
   | { readonly type: "annotate" }
+  | { readonly type: "snooze" }
   | { readonly type: "openLogin" };
 
 /**
@@ -112,6 +113,8 @@ export function keyAction(input: {
       return { type: "openThread" };
     case "a":
       return { type: "annotate" };
+    case "z":
+      return { type: "snooze" };
     case "g":
       return { type: "openLogin" };
   }
@@ -119,9 +122,32 @@ export function keyAction(input: {
   return null;
 }
 
-/** Open cards that ask the user to decide or sign in: the sidebar's count. */
-export const waitingCount = (entries: ReadonlyArray<ForkInboxEntry>): number =>
-  entries.filter((entry) => entry.item.status === "open" && entry.item.kind !== "info").length;
+/** Open cards that ask the user to decide or sign in, not snoozed: the sidebar's count. */
+export const waitingCount = (entries: ReadonlyArray<ForkInboxEntry>, nowMs: number): number =>
+  entries.filter(
+    (entry) =>
+      entry.item.status === "open" && entry.item.kind !== "info" && !isSnoozed(entry.item, nowMs),
+  ).length;
+
+/** Whether the user put the card away and its time has not come yet. */
+export const isSnoozed = (item: ForkInboxItem, nowMs: number): boolean =>
+  item.snoozedUntil !== null && Date.parse(item.snoozedUntil) > nowMs;
+
+export type SnoozeChoice = "later" | "tomorrow" | "nextWeek";
+export const SNOOZE_CHOICES: ReadonlyArray<SnoozeChoice> = ["later", "tomorrow", "nextWeek"];
+
+/**
+ * When a snooze ends, in local time: `later` in 3 hours, `tomorrow` at 9:00, `nextWeek` on the
+ * coming Monday at 9:00.
+ */
+export function snoozeUntil(choice: SnoozeChoice, nowMs: number): Date {
+  if (choice === "later") return new Date(nowMs + 3 * 60 * 60 * 1000);
+  const date = new Date(nowMs);
+  const days = choice === "tomorrow" ? 1 : (8 - date.getDay()) % 7 || 7;
+  date.setDate(date.getDate() + days);
+  date.setHours(9, 0, 0, 0);
+  return date;
+}
 
 /** An open card whose answer has a thread to go to can be annotated. */
 export const canAnnotate = (item: ForkInboxItem): boolean =>

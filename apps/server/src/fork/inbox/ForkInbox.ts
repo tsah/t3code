@@ -63,6 +63,7 @@ export interface AnswerInput {
   readonly action: ForkInboxAnswerAction;
   readonly optionId?: string | undefined;
   readonly comment?: string | undefined;
+  readonly snoozeUntil?: string | null | undefined;
 }
 
 /**
@@ -76,6 +77,20 @@ export const answerLocal = Effect.fn("ForkInbox.answerLocal")(function* (input: 
   if (item === null) return yield* refused("not_found", `No Inbox card ${input.id} here.`);
   if (item.status !== "open") {
     return yield* refused("closed", `This card is already ${item.status}.`);
+  }
+  if (input.action === "snooze") {
+    if (input.snoozeUntil === undefined) {
+      return yield* refused("invalid", "Say when the card should come back.");
+    }
+    return yield* store.snooze({ id: item.id, until: input.snoozeUntil }).pipe(
+      Effect.catchTags({
+        ForkInboxInputError: (error) =>
+          Effect.fail(
+            refused(error.reason === "not_found" ? "not_found" : "closed", error.message),
+          ),
+        ForkInboxStoreError: Effect.die,
+      }),
+    );
   }
   const comment = input.comment?.trim() ? input.comment.trim() : null;
   let option = null as (typeof item.options)[number] | null;
@@ -253,6 +268,7 @@ export const answerForRpc = Effect.fn("ForkInbox.answerForRpc")(function* (
       action: input.action,
       ...(input.optionId === undefined ? {} : { optionId: input.optionId }),
       ...(input.comment === undefined ? {} : { comment: input.comment }),
+      ...(input.snoozeUntil === undefined ? {} : { snoozeUntil: input.snoozeUntil }),
     },
   }).pipe(
     Effect.mapError(() =>

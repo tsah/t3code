@@ -11,6 +11,8 @@ import {
   answerBlocker,
   canAnnotate,
   entryKey,
+  isSnoozed,
+  snoozeUntil,
   focusedEntry,
   isAnswerable,
   keyAction,
@@ -39,6 +41,7 @@ const item = (id: string, overrides: Partial<ForkInboxItem> = {}): ForkInboxItem
   holdsUp: [],
   aboutThreadIds: [],
   expiresAt: null,
+  snoozedUntil: null,
   createdAt: "2026-12-08T10:00:00.000Z",
   updatedAt: "2026-12-08T10:00:00.000Z",
   resolution: null,
@@ -101,7 +104,10 @@ describe("answers", () => {
 
   it("counts open cards other than info for the sidebar", () => {
     expect(
-      waitingCount([entry("a"), entry("b", { kind: "info" }), entry("c", { status: "answered" })]),
+      waitingCount(
+        [entry("a"), entry("b", { kind: "info" }), entry("c", { status: "answered" })],
+        Date.parse("2026-12-09T12:00:00.000Z"),
+      ),
     ).toBe(1);
     expect(entryKey(entry("a"))).toBe("env:a");
   });
@@ -149,5 +155,30 @@ describe("annotations", () => {
         { start: 0, note: " why this? ", selector: { text: "first line\n\nnext line" } },
       ]),
     ).toBe("> first line\n>\n> next line\n\nwhy this?\n\n> second");
+  });
+});
+
+describe("snooze", () => {
+  it("hides a card until its time, and counts it again after", () => {
+    const now = Date.parse("2026-12-09T12:00:00.000Z");
+    const later = item("a", { snoozedUntil: "2026-12-09T15:00:00.000Z" });
+    expect(isSnoozed(later, now)).toBe(true);
+    expect(isSnoozed(later, Date.parse("2026-12-09T15:00:00.000Z"))).toBe(false);
+    expect(isSnoozed(item("b"), now)).toBe(false);
+    expect(waitingCount([entry("a", { snoozedUntil: later.snoozedUntil }), entry("b")], now)).toBe(
+      1,
+    );
+  });
+
+  it("ends a snooze in 3 hours, tomorrow at 9:00, or on Monday at 9:00", () => {
+    // A Wednesday, local time.
+    const now = new Date(2026, 11, 9, 14, 30).getTime();
+    expect(snoozeUntil("later", now).getTime()).toBe(now + 3 * 60 * 60 * 1000);
+    expect(snoozeUntil("tomorrow", now)).toEqual(new Date(2026, 11, 10, 9, 0));
+    expect(snoozeUntil("nextWeek", now)).toEqual(new Date(2026, 11, 14, 9, 0));
+    // On a Monday, next week is the Monday after.
+    expect(snoozeUntil("nextWeek", new Date(2026, 11, 14, 8, 0).getTime())).toEqual(
+      new Date(2026, 11, 21, 9, 0),
+    );
   });
 });

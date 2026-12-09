@@ -9,28 +9,33 @@ One page that lists everything agents and scripts are waiting on you for: decisi
 
 ## Keys
 
-| Key                 | Does                                                    |
-| ------------------- | ------------------------------------------------------- |
-| `j` / `k`, ↓/↑      | Scroll the card                                         |
-| Space / Shift+Space | Scroll the card a page                                  |
-| `h` / `l`, ←/→      | Previous / next card                                    |
-| `1`–`9`             | Pick an option                                          |
-| `c`                 | Write a comment (`⌘/Ctrl+Enter` sends, as `Enter` does) |
-| `Enter`             | Send the option and comment, then open the thread       |
-| `Shift+Enter`       | Send and stay in the Inbox                              |
-| `a`                 | Annotate the card (below)                               |
-| `s`                 | Skip (the thread is told you skipped)                   |
-| `d`                 | Dismiss (nothing is sent)                               |
-| `o`                 | Open the card's thread                                  |
-| `g`                 | Open a login card's approval page                       |
+| Key                 | Does                                                                                                  |
+| ------------------- | ----------------------------------------------------------------------------------------------------- |
+| `j` / `k`, ↓/↑      | Scroll the card                                                                                       |
+| Space / Shift+Space | Scroll the card a page                                                                                |
+| `h` / `l`, ←/→      | Previous / next card                                                                                  |
+| `1`–`9`             | Pick an option                                                                                        |
+| `c`                 | Write a comment (`⌘/Ctrl+Enter` sends, as `Enter` does)                                               |
+| `Enter`             | Send. With a comment, also open the thread to discuss                                                 |
+| `Shift+Enter`       | Send a comment and stay in the Inbox                                                                  |
+| `a`                 | Annotate the card (below)                                                                             |
+| `z`                 | Snooze the card (then `1` in 3 hours, `2` tomorrow 9:00, `3` Monday 9:00); on a snoozed card, wake it |
+| `s`                 | Skip (the thread is told you skipped)                                                                 |
+| `d`                 | Dismiss (nothing is sent)                                                                             |
+| `o`                 | Open the card's thread                                                                                |
+| `g`                 | Open a login card's approval page                                                                     |
 
 The card list and the card scroll separately.
+
+## Snooze
+
+`z` (or **Snooze**) puts an open card away until later: in 3 hours, tomorrow at 9:00, or on Monday at 9:00 (this device's time). A snoozed card stays open but leaves the list and the sidebar count. It waits under **Snoozed**, where you can open it and wake it early with `z`. When its time comes it returns to the list, and a decision or login card notifies your phone again. Agents still see it as open.
 
 ## Annotate a card
 
 `a` (or **Annotate**) opens the card's text in [annotation mode](annotate.md): quote passages and add a note to each. Any open card whose answer goes to a thread can be annotated.
 
-- `⌘/Ctrl+Enter` sends, then opens the thread so you can follow the reply.
+- `⌘/Ctrl+Enter` (**Start discussion**) sends, then opens the thread so you can follow the reply.
 - `⌘/Ctrl+Shift+Enter` sends and keeps you in the Inbox.
 
 Either way the thread gets one message from you: `[T3 Inbox] <title>: comment`, then each quote as a `>` block with its note, so the thread knows which card and which lines you mean. The card closes as answered. A picked option and a typed comment go along with it. `Esc` leaves and keeps the notes until you send or discard them (in memory only).
