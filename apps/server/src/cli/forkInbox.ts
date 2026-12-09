@@ -262,6 +262,7 @@ const waitCommand = Command.make("wait", {
     Flag.withDescription(
       "Also return when the user taps a keep-open option: prints its id (exit 0). Taps from before the wait do not count.",
     ),
+    Flag.withDefault(false),
   ),
   afterTap: Flag.Int("after-tap").pipe(
     Flag.withDescription(
@@ -349,6 +350,7 @@ const updateCommand = Command.make("update", {
   loginCode: optionalString("login-code", "New code."),
   clearLogin: Flag.Boolean("clear-login").pipe(
     Flag.withDescription("Remove the approval page and code."),
+    Flag.withDefault(false),
   ),
   option: Flag.String("option").pipe(
     Flag.withDescription(
@@ -356,7 +358,10 @@ const updateCommand = Command.make("update", {
     ),
     Flag.atLeast(0),
   ),
-  noOptions: Flag.Boolean("no-options").pipe(Flag.withDescription("Remove all buttons.")),
+  noOptions: Flag.Boolean("no-options").pipe(
+    Flag.withDescription("Remove all buttons."),
+    Flag.withDefault(false),
+  ),
   expiresIn: Flag.Int("expires-in").pipe(
     Flag.withDescription("Seconds from now until it expires."),
     Flag.optional,
