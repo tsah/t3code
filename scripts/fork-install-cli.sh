@@ -42,8 +42,9 @@ echo "Building t3 ${version} from ${commit} with Node ${node_version}"
 pnpm_bin="$(command -v pnpm || ls -d "$HOME"/.local/share/mise/installs/node/*/bin/pnpm 2>/dev/null | tail -1)"
 [ -n "$pnpm_bin" ] || { echo "pnpm not found" >&2; exit 1; }
 run "$pnpm_bin" install --frozen-lockfile
+export PATH="$build/node_modules/.bin:$(dirname "$pnpm_bin"):$PATH"
 run node scripts/update-release-package-versions.ts "$version"
-run node_modules/.bin/vp run build:desktop:bundle
+run vp run build:desktop:bundle
 cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target "$rust_target"
 run node scripts/apply-web-brand-assets.ts production apps/server/dist/client
 run node apps/server/scripts/cli.ts build-exe --verbose
