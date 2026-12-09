@@ -15,9 +15,12 @@ import {
   MessageId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
@@ -106,7 +109,7 @@ export const answerLocal = Effect.fn("ForkInbox.answerLocal")(function* (input: 
         ForkInboxStoreError: Effect.die,
       }),
     );
-  if (!delivers || item.answerToThreadId === null || input.action === "dismiss") return closedItem;
+  if (!delivers || item.answerToThreadId === null) return closedItem;
 
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const threadId = item.answerToThreadId;
@@ -170,22 +173,23 @@ const peerRequest = Effect.fn("ForkInbox.peerRequest")(function* (
   const resolved = yield* links.value
     .resolve(environmentId)
     .pipe(Effect.mapError(() => "unreachable" as const));
-  return yield* Effect.tryPromise({
-    try: async () => {
-      const response = await fetch(`${resolved.url}${route}`, {
-        method: init.method,
-        headers: {
-          authorization: `Bearer ${resolved.token}`,
-          ...(init.body === undefined ? {} : { "content-type": "application/json" }),
-        },
-        ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
-        signal: AbortSignal.timeout(PEER_TIMEOUT_MS),
-      });
-      const json: unknown = await response.json().catch(() => null);
-      return { status: response.status, json };
-    },
-    catch: () => "unreachable" as const,
-  });
+  const client = yield* Effect.serviceOption(HttpClient.HttpClient);
+  if (client._tag === "None") return yield* Effect.fail("unreachable" as const);
+  const base = HttpClientRequest.make(init.method)(`${resolved.url}${route}`).pipe(
+    HttpClientRequest.bearerToken(resolved.token),
+  );
+  const request =
+    init.body === undefined
+      ? base
+      : yield* HttpClientRequest.bodyJson(base, init.body).pipe(
+          Effect.mapError(() => "unreachable" as const),
+        );
+  const response = yield* client.value.execute(request).pipe(
+    Effect.timeout(Duration.millis(PEER_TIMEOUT_MS)),
+    Effect.mapError(() => "unreachable" as const),
+  );
+  const json: unknown = yield* response.json.pipe(Effect.orElseSucceed(() => null));
+  return { status: response.status, json };
 });
 
 /** This environment's cards and every linked environment's, sorted for review. */

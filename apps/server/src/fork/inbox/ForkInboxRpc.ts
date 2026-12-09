@@ -12,7 +12,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 
 import { answerForRpc, listEntries, storeOrFail } from "./ForkInbox.ts";
-import { notePresence, vapidKeysOf } from "./ForkInboxNotifier.ts";
+import { ForkInboxPushError, notePresence, vapidKeysOf } from "./ForkInboxNotifier.ts";
 import { DEFAULT_PUSH_SETTINGS } from "./ForkInboxStore.ts";
 import { isValidQuietTime } from "./inboxLogic.ts";
 import { sendPush } from "./webPush.ts";
@@ -50,20 +50,22 @@ export const pushSubscribe = Effect.fn("ForkInboxRpc.pushSubscribe")(function* (
   yield* store.addSubscription({ ...input.subscription, label: input.label || "Browser" });
   const keys = yield* vapidKeysOf(store);
   const nowMs = yield* Clock.currentTimeMillis;
-  yield* Effect.tryPromise(() =>
-    sendPush({
-      nowSeconds: Math.floor(nowMs / 1000),
-      target: input.subscription,
-      keys,
-      subject: "mailto:t3code-fork-inbox@example.com",
-      payload: {
-        title: "T3 Inbox",
-        body: "Notifications are on for this device.",
-        url: "/inbox",
-        tag: "t3-inbox-test",
-      },
-    }),
-  ).pipe(Effect.ignore);
+  yield* Effect.tryPromise({
+    catch: (cause) => new ForkInboxPushError({ cause }),
+    try: () =>
+      sendPush({
+        nowSeconds: Math.floor(nowMs / 1000),
+        target: input.subscription,
+        keys,
+        subject: "mailto:t3code-fork-inbox@example.com",
+        payload: {
+          title: "T3 Inbox",
+          body: "Notifications are on for this device.",
+          url: "/inbox",
+          tag: "t3-inbox-test",
+        },
+      }),
+  }).pipe(Effect.ignore);
   return {};
 }, Effect.orDie);
 

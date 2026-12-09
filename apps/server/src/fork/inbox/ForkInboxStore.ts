@@ -5,7 +5,7 @@
 import {
   ForkInboxItem,
   type ForkInboxPostInput,
-  type ForkInboxPushSettings,
+  ForkInboxPushSettings,
   type ForkInboxPushSubscription,
   type ForkInboxResolution,
   type ForkInboxStatus,
@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import {
@@ -97,9 +98,15 @@ export class ForkInboxStore extends Context.Service<
     readonly notifiedKeys: Effect.Effect<ReadonlySet<string>, StoreError>;
     readonly markNotified: (keys: ReadonlyArray<string>) => Effect.Effect<void, StoreError>;
   }
->()("t3/fork/ForkInboxStore") {}
+>()("t3/fork/inbox/ForkInboxStore") {}
 
+const isInboxInputError = Schema.is(InboxInputError);
 const decodeItem = Schema.decodeUnknownEffect(Schema.fromJsonString(ForkInboxItem));
+const encodeItem = Schema.encodeEffect(Schema.fromJsonString(ForkInboxItem));
+const JsonRecord = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
+const decodeJwk = Schema.decodeUnknownEffect(JsonRecord);
+const encodeJwk = Schema.encodeEffect(JsonRecord);
+const encodeSettings = Schema.encodeEffect(Schema.fromJsonString(ForkInboxPushSettings));
 const decodeSettings = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
@@ -125,11 +132,10 @@ const closed = (item: ForkInboxItem) =>
 const rule = <A>(run: () => A): Effect.Effect<A, InputError> =>
   Effect.try({
     try: run,
-    catch: (error) =>
-      invalid(error instanceof InboxInputError ? error.message : "The card is not valid."),
+    catch: (error) => invalid(isInboxInputError(error) ? error.message : "The card is not valid."),
   });
 
-export const make = Effect.gen(function* () {
+const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const storeError = (cause: unknown) => new ForkInboxStoreError({ cause });
 
@@ -166,9 +172,14 @@ export const make = Effect.gen(function* () {
   const nowIso = Effect.map(Clock.currentTimeMillis, isoAt);
 
   const write = (item: ForkInboxItem) =>
+    encodeItem(item).pipe(
+      Effect.mapError(storeError),
+      Effect.flatMap((data) => writeRow(item, data)),
+    );
+  const writeRow = (item: ForkInboxItem, data: string) =>
     sql`
       INSERT INTO fork_inbox_items (id, status, dedupe_key, updated_at, data)
-      VALUES (${item.id}, ${item.status}, ${item.dedupeKey}, ${item.updatedAt}, ${JSON.stringify(item)})
+      VALUES (${item.id}, ${item.status}, ${item.dedupeKey}, ${item.updatedAt}, ${data})
       ON CONFLICT (id) DO UPDATE SET
         status = excluded.status,
         dedupe_key = excluded.dedupe_key,
@@ -231,7 +242,7 @@ export const make = Effect.gen(function* () {
           const at = yield* nowIso;
           const fresh = yield* rule(() =>
             cardFromPost({
-              id: `ibx_${globalThis.crypto.randomUUID()}`,
+              id: `ibx_${SecureRandom.uuidV4Unsafe()}`,
               post: input.post,
               sourceThreadId: input.sourceThreadId,
               answerToThreadId: input.answerToThreadId,
@@ -347,15 +358,19 @@ export const make = Effect.gen(function* () {
   );
 
   const setPushSettings: ForkInboxStore["Service"]["setPushSettings"] = (settings) =>
-    kvSet("push_settings", JSON.stringify(settings)).pipe(Effect.as(settings));
+    encodeSettings(settings).pipe(
+      Effect.mapError(storeError),
+      Effect.flatMap((raw) => kvSet("push_settings", raw)),
+      Effect.as(settings),
+    );
 
   const vapidKey: ForkInboxStore["Service"]["vapidKey"] = (create) =>
     writes.withPermits(1)(
       Effect.gen(function* () {
         const raw = yield* kvGet("vapid_private_jwk");
-        if (raw !== null) return JSON.parse(raw) as Record<string, unknown>;
+        if (raw !== null) return yield* decodeJwk(raw).pipe(Effect.mapError(storeError));
         const jwk = create();
-        yield* kvSet("vapid_private_jwk", JSON.stringify(jwk));
+        yield* kvSet("vapid_private_jwk", yield* encodeJwk(jwk).pipe(Effect.mapError(storeError)));
         return jwk;
       }),
     );
@@ -418,7 +433,7 @@ export const make = Effect.gen(function* () {
     update,
     close,
     reopen,
-    get: (id) => getUnlocked(id),
+    get: getUnlocked,
     list,
     pushSettings,
     setPushSettings,

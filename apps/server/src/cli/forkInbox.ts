@@ -229,7 +229,7 @@ const getCommand = Command.make("get", {
 );
 
 /** Exit codes of `t3 inbox wait`, by how the card ended. */
-export const WAIT_EXIT_CODES: Record<string, number> = {
+const WAIT_EXIT_CODES: Record<string, number> = {
   answered: 0,
   resolved: 0,
   skipped: 3,

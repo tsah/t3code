@@ -3,6 +3,7 @@
  * answer is sent as. Kept free of services so they test without a server.
  */
 import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
 import type {
   ForkInboxEntry,
   ForkInboxItem,
@@ -21,20 +22,23 @@ export const NOTIFYING_KINDS: ReadonlySet<ForkInboxKind> = new Set(["decision", 
 /** Closed cards stay listed this long, so the user sees what was just answered. */
 export const CLOSED_VISIBLE_MS = 24 * 60 * 60 * 1000;
 
-export const MAX_OPTIONS = 9;
+const MAX_OPTIONS = 9;
 
-export class InboxInputError extends Error {}
+export class InboxInputError extends Schema.TaggedError<InboxInputError>()("InboxInputError", {
+  message: Schema.String,
+}) {}
 
-export const normalizeOptions = (
+const normalizeOptions = (
   options: ReadonlyArray<ForkInboxOptionInput> | undefined,
 ): ReadonlyArray<ForkInboxOption> => {
   const list = options ?? [];
   if (list.length > MAX_OPTIONS) {
-    throw new InboxInputError(`A card has at most ${MAX_OPTIONS} options.`);
+    throw new InboxInputError({ message: `A card has at most ${MAX_OPTIONS} options.` });
   }
   const seen = new Set<string>();
   return list.map((option) => {
-    if (seen.has(option.id)) throw new InboxInputError(`Option id "${option.id}" is repeated.`);
+    if (seen.has(option.id))
+      throw new InboxInputError({ message: `Option id "${option.id}" is repeated.` });
     seen.add(option.id);
     return {
       id: option.id,
@@ -50,13 +54,15 @@ const checkRecommendation = (
   options: ReadonlyArray<ForkInboxOption>,
 ) => {
   if (recommendation !== null && !options.some((option) => option.id === recommendation)) {
-    throw new InboxInputError(`The recommendation "${recommendation}" is not one of the options.`);
+    throw new InboxInputError({
+      message: `The recommendation "${recommendation}" is not one of the options.`,
+    });
   }
 };
 
 const checkExpiry = (expiresAt: string | null) => {
   if (expiresAt !== null && Number.isNaN(Date.parse(expiresAt))) {
-    throw new InboxInputError(`expiresAt "${expiresAt}" is not an ISO date-time.`);
+    throw new InboxInputError({ message: `expiresAt "${expiresAt}" is not an ISO date-time.` });
   }
 };
 
@@ -75,7 +81,7 @@ export const cardFromPost = (input: {
   const expiresAt = post.expiresAt ?? null;
   checkExpiry(expiresAt);
   if (post.kind === "login" && post.login === undefined) {
-    throw new InboxInputError("A login card needs `login` with its url.");
+    throw new InboxInputError({ message: "A login card needs `login` with its url." });
   }
   return {
     id: input.id,
@@ -207,7 +213,7 @@ export const localMinutesOfDay = (ms: number): number => {
   const parts = DateTime.toParts(
     DateTime.makeZonedUnsafe(ms, { timeZone: DateTime.zoneMakeLocal() }),
   );
-  return parts.hours * 60 + parts.minutes;
+  return parts.hour * 60 + parts.minute;
 };
 
 export const isValidQuietTime = (hhmm: string): boolean => minutesOf(hhmm) !== null;

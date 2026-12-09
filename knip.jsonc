@@ -112,6 +112,8 @@
       // named subcomponents even before they have callers; the file audit still
       // reports an entire component module when nothing imports it.
       "ignoreIssues": { "src/components/ui/*.tsx": ["exports", "nsExports", "duplicates"] },
+      // Fork-only: the browser loads the Inbox push service worker by its URL.
+      "ignore": ["public/fork-inbox-sw.js"],
     },
     "apps/docs": {
       // The blume CLI loads its config by file name.

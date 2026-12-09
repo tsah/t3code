@@ -8,6 +8,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 
 import { listEntries } from "./ForkInbox.ts";
 import { ForkInboxStore } from "./ForkInboxStore.ts";
@@ -15,7 +16,12 @@ import { inQuietHours, localMinutesOfDay, NOTIFYING_KINDS } from "./inboxLogic.t
 import { createVapidJwk, sendPush, vapidKeysFrom } from "./webPush.ts";
 
 const TICK = Duration.seconds(15);
-export const BUNDLE_WINDOW_MS = 3 * 60 * 1000;
+export class ForkInboxPushError extends Schema.TaggedError<ForkInboxPushError>()(
+  "ForkInboxPushError",
+  { cause: Schema.Defect() },
+) {}
+
+const BUNDLE_WINDOW_MS = 3 * 60 * 1000;
 /** An Inbox page reports every 20 seconds while it is visible. */
 const PRESENCE_FRESH_MS = 50 * 1000;
 const VAPID_SUBJECT = "mailto:t3code-fork-inbox@example.com";
@@ -88,15 +94,17 @@ const tick = Effect.fn("ForkInboxNotifier.tick")(function* (store: ForkInboxStor
   yield* Effect.forEach(
     subscriptions,
     (subscription) =>
-      Effect.tryPromise(() =>
-        sendPush({
-          target: subscription,
-          keys,
-          subject: VAPID_SUBJECT,
-          payload: message,
-          nowSeconds: Math.floor(now / 1000),
-        }),
-      ).pipe(
+      Effect.tryPromise({
+        catch: (cause) => new ForkInboxPushError({ cause }),
+        try: () =>
+          sendPush({
+            target: subscription,
+            keys,
+            subject: VAPID_SUBJECT,
+            payload: message,
+            nowSeconds: Math.floor(now / 1000),
+          }),
+      }).pipe(
         Effect.flatMap((outcome) =>
           outcome === "gone" ? store.removeSubscription(subscription.endpoint) : Effect.void,
         ),
