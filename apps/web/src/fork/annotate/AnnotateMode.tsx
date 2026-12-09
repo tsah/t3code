@@ -215,6 +215,8 @@ export function AnnotateSurface({
   emptyText,
   onClose,
   onFinish,
+  sendLabel,
+  sendHint,
   secondaryLabel,
   secondaryHint,
 }: {
@@ -233,6 +235,9 @@ export function AnnotateSurface({
    * surface open.
    */
   readonly onFinish: (annotations: ReadonlyArray<Annotation>, primary: boolean) => boolean;
+  /** The send button and its key hint; "Send" when not given. */
+  readonly sendLabel?: string | undefined;
+  readonly sendHint?: string | undefined;
   readonly secondaryLabel: string;
   readonly secondaryHint: string;
 }) {
@@ -584,7 +589,7 @@ export function AnnotateSurface({
     ["n N", gt`next/previous note`],
     ["c d", gt`edit/delete note`],
     ["[ ]", gt`previous/next reply`],
-    [isMacPlatform(navigator.platform) ? "⌘↵" : "Ctrl+Enter", gt`send`],
+    [isMacPlatform(navigator.platform) ? "⌘↵" : "Ctrl+Enter", sendHint ?? gt`send`],
     [isMacPlatform(navigator.platform) ? "⌘⇧↵" : "Ctrl+Shift+Enter", secondaryHint],
     ["Esc", gt`close`],
   ];
@@ -628,7 +633,7 @@ export function AnnotateSurface({
             {secondaryLabel}
           </Button>
           <Button size="xs" disabled={annotations.length === 0} onClick={() => finish(true)}>
-            {gt`Send`}
+            {sendLabel ?? gt`Send`}
           </Button>
           <Button size="icon-xs" variant="ghost" aria-label={gt`Close`} onClick={close}>
             <XIcon />

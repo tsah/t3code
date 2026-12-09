@@ -103,7 +103,7 @@ export function keyAction(input: {
     case "c":
       return { type: "comment" };
     case "Enter":
-      return { type: "send", openThread: input.shift === true };
+      return { type: "send", openThread: input.shift !== true };
     case "s":
       return { type: "skip" };
     case "d":

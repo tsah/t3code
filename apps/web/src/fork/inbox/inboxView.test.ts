@@ -121,11 +121,11 @@ describe("keyAction", () => {
     expect(keyAction({ key: "0", modifier: false })).toBeNull();
     expect(keyAction({ key: "Enter", modifier: false })).toEqual({
       type: "send",
-      openThread: false,
+      openThread: true,
     });
     expect(keyAction({ key: "Enter", modifier: false, shift: true })).toEqual({
       type: "send",
-      openThread: true,
+      openThread: false,
     });
     expect(keyAction({ key: "a", modifier: false })).toEqual({ type: "annotate" });
     expect(keyAction({ key: "s", modifier: false })).toEqual({ type: "skip" });

@@ -224,7 +224,7 @@ function CardDetail({
   const onCommentKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
-      onSend(event.shiftKey);
+      onSend(!event.shiftKey);
     } else if (event.key === "Escape") {
       event.preventDefault();
       event.currentTarget.blur();
@@ -347,24 +347,26 @@ function CardDetail({
             onKeyDown={onCommentKey}
             placeholder={
               option?.requiresComment === true
-                ? gt`Say why (required). ⌘/Ctrl+Enter sends; add Shift to open the thread too.`
-                : gt`Comment (optional). ⌘/Ctrl+Enter sends; add Shift to open the thread too.`
+                ? gt`Say why (required). ⌘/Ctrl+Enter sends and opens the thread; add Shift to stay here.`
+                : gt`Comment (optional). ⌘/Ctrl+Enter sends and opens the thread; add Shift to stay here.`
             }
             rows={3}
           />
           <div className="flex flex-wrap items-center gap-2">
-            <Button disabled={blocker !== null || busy} onClick={() => onSend(false)}>
-              <T>Send</T>
+            <Button disabled={blocker !== null || busy} onClick={() => onSend(true)}>
+              {onOpenThread === null ? <T>Send</T> : <T>Send and open thread</T>}
               <Kbd>↵</Kbd>
             </Button>
-            <Button
-              variant="outline"
-              disabled={blocker !== null || busy || onOpenThread === null}
-              onClick={() => onSend(true)}
-            >
-              <T>Send and open thread</T>
-              <Kbd>⇧↵</Kbd>
-            </Button>
+            {onOpenThread !== null ? (
+              <Button
+                variant="outline"
+                disabled={blocker !== null || busy}
+                onClick={() => onSend(false)}
+              >
+                <T>Send, stay here</T>
+                <Kbd>⇧↵</Kbd>
+              </Button>
+            ) : null}
             {onAnnotate !== null ? (
               <Button variant="ghost-muted" disabled={busy} onClick={onAnnotate}>
                 <HighlighterIcon />
@@ -592,11 +594,13 @@ function CardAnnotate({
       emptyText=""
       onClose={onClose}
       onFinish={(annotations, primary) => {
-        onSend(annotations, !primary);
+        onSend(annotations, primary);
         return true;
       }}
-      secondaryLabel={gt`Send and open thread`}
-      secondaryHint={gt`send and open thread`}
+      sendLabel={gt`Send and open thread`}
+      sendHint={gt`send and open thread`}
+      secondaryLabel={gt`Send, stay here`}
+      secondaryHint={gt`send, stay here`}
     />
   );
 }
@@ -890,9 +894,9 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
               )}
               <p className="hidden text-center text-muted-foreground text-xs md:block">
                 <T>
-                  j/k scroll · h/l previous/next card · 1–9 pick · c comment · Enter send ·
-                  Shift+Enter send and open thread · a annotate · s skip · d dismiss · o open thread
-                  · g open login page
+                  j/k scroll · h/l previous/next card · 1–9 pick · c comment · Enter send and open
+                  thread · Shift+Enter send and stay · a annotate · s skip · d dismiss · o open
+                  thread · g open login page
                 </T>
               </p>
             </div>
