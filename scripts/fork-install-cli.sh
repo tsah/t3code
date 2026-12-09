@@ -38,11 +38,14 @@ base="$(node -p 'require("./apps/server/package.json").version')"
 version="${base%%-*}-fork.$(date -u +%Y%m%d%H%M)"
 echo "Building t3 ${version} from ${commit} with Node ${node_version}"
 
-# Non-login shells (ssh, services) may not have mise's node bin, where pnpm lives, on PATH.
-pnpm_bin="$(command -v pnpm || ls -d "$HOME"/.local/share/mise/installs/node/*/bin/pnpm 2>/dev/null | tail -1)"
-[ -n "$pnpm_bin" ] || { echo "pnpm not found" >&2; exit 1; }
-run "$pnpm_bin" install --frozen-lockfile
-export PATH="$build/node_modules/.bin:$(dirname "$pnpm_bin"):$PATH"
+# The archive step's `vp install` needs the exact pnpm in packageManager, in the build's Node.
+pnpm_version="$(node -p 'require("./package.json").packageManager.split("@")[1]')"
+node_bin="$(mise where "node@${node_version}")/bin"
+if [ "$("$node_bin/pnpm" --version 2>/dev/null)" != "$pnpm_version" ]; then
+  run npm install -g "pnpm@${pnpm_version}"
+fi
+export PATH="$build/node_modules/.bin:$node_bin:$PATH"
+run pnpm install --frozen-lockfile
 run node scripts/update-release-package-versions.ts "$version"
 run vp run build:desktop:bundle
 cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target "$rust_target"
