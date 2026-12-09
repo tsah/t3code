@@ -1,6 +1,6 @@
 # Inbox (fork-only)
 
-One page that lists everything agents and scripts are waiting on you for: decisions, questions, sign-ins and notes. Open it from the **Inbox** button in the sidebar, or at `/inbox`.
+One page that lists everything agents and scripts are waiting on you for: decisions, questions, sign-ins and notes. Open it with `mod+i` (`inbox.open`; press it again to go back), the **Inbox** button in the sidebar, or `/inbox`.
 
 - Each machine keeps its own cards. The machine serving the page also shows the cards of every linked machine running the fork.
 - Answering a card sends `[T3 Inbox] <title>: <option>` (plus your comment) to the card's thread as **your** message, not an agent's.

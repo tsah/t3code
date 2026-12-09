@@ -44,6 +44,10 @@ Remap under **Copy Link or Thread** and **Copy Number** in **Settings → Keybin
 
 `mod+y` (`thread.annotate`) opens keyboard annotation mode on the last assistant reply. See [Annotate replies](./annotate.md).
 
+## Inbox
+
+`mod+i` (`inbox.open`) opens the Inbox; press it again to go back. See [Inbox](./inbox.md) (fork-only).
+
 ## Hardware keyboards on iPad and Android
 
 - **iPad**: `Cmd+1`–`Cmd+9` open the first nine visible threads; `Cmd+K` opens the command palette (prefix with `>` for actions only); `Cmd+Shift+H` cycles host on a new thread. `Return` sends (`Shift+Return` for newline; `Cmd+Return` for opposite follow-up). Change Return behavior in **Settings → Keyboard**.
