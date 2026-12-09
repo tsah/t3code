@@ -255,6 +255,52 @@ const getCommand = Command.make("get", {
   ),
 );
 
+const ListResult = Schema.Struct({ items: Schema.Array(ForkInboxItem) });
+
+/** The card posted from, answers to, or is about `threadId`. */
+const involves = (item: ForkInboxItem, threadId: string) =>
+  item.sourceThreadId === threadId ||
+  item.answerToThreadId === threadId ||
+  item.aboutThreadIds.includes(ThreadId.make(threadId));
+
+const listCommand = Command.make("list", {
+  ...projectLocationFlags,
+  open: Flag.Boolean("open").pipe(
+    Flag.withDescription("Only open cards (snoozed ones included)."),
+    Flag.withDefault(false),
+  ),
+  thread: optionalString(
+    "thread",
+    "Only cards posted from, answering to, or about this thread id.",
+  ),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "List every card on this machine: open ones and those closed in the last day.",
+  ),
+  Command.withHandler((flags) =>
+    withThreadTools({ ...flags, clientLabel: "t3 inbox cli" }, (tools) =>
+      tools.call("t3_inbox_list", { openOnly: flags.open }, ListResult).pipe(
+        Effect.map(({ items }) =>
+          Option.match(flags.thread, {
+            onNone: () => items,
+            onSome: (threadId) => items.filter((item) => involves(item, threadId)),
+          }),
+        ),
+        Effect.flatMap((items) =>
+          flags.json
+            ? printJson(items)
+            : Effect.forEach(
+                items,
+                (item) => Console.log(`${item.id}\t${item.status}\t${item.title}`),
+                { discard: true },
+              ),
+        ),
+      ),
+    ).pipe(reportThreadErrors),
+  ),
+);
+
 /** Exit codes of `t3 inbox wait`, by how the card ended. */
 const WAIT_EXIT_CODES: Record<string, number> = {
   answered: 0,
@@ -447,6 +493,7 @@ export const inboxCommand = Command.make("inbox").pipe(
   Command.withSubcommands([
     postCommand,
     getCommand,
+    listCommand,
     waitCommand,
     updateCommand,
     closeCommand("resolve"),
