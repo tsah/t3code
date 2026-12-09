@@ -8,6 +8,8 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   type EnvironmentId,
   type ForkInboxEntry,
+  type ForkInboxCategory,
+  forkInboxCategoryOf,
   type ForkInboxItem,
   MessageId,
   type ThreadId,
@@ -105,6 +107,26 @@ function useKindLabel() {
         : kind === "question"
           ? gt`Question`
           : gt`Info`;
+}
+
+function useCategoryLabel() {
+  const gt = useGT();
+  return (category: ForkInboxCategory) => {
+    switch (category) {
+      case "login":
+        return gt`Login`;
+      case "merge":
+        return gt`Merge`;
+      case "alert":
+        return gt`Alert`;
+      case "design":
+        return gt`Design call`;
+      case "decision":
+        return gt`Decision`;
+      case "info":
+        return gt`Info`;
+    }
+  };
 }
 
 function useStatusLabel() {
@@ -230,6 +252,7 @@ function CardDetail({
 }) {
   const gt = useGT();
   const kindLabel = useKindLabel();
+  const categoryLabel = useCategoryLabel();
   const statusLabel = useStatusLabel();
   const { item } = entry;
   const open = item.status === "open";
@@ -265,10 +288,14 @@ function CardDetail({
       <header className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
           <Badge
-            variant={item.kind === "login" || item.kind === "decision" ? "warning" : "outline"}
+            variant={
+              ["login", "merge", "alert", "decision"].includes(forkInboxCategoryOf(item))
+                ? "warning"
+                : "outline"
+            }
           >
             <KindIcon kind={item.kind} className="size-3" />
-            {kindLabel(item.kind)}
+            {item.category === null ? kindLabel(item.kind) : categoryLabel(item.category)}
           </Badge>
           <span>{entry.environmentLabel}</span>
           <span>{formatRelativeTimeLabel(item.createdAt)}</span>

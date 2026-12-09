@@ -13,6 +13,7 @@ import {
   T3_PROJECT_FILE_NAME,
 } from "@t3tools/contracts";
 import * as ForkThreadLinks from "../../../fork/ForkThreadLinks.ts";
+import * as ForkParentNotify from "../../../fork/ForkParentNotify.ts"; // Fork-only
 import type { Tool } from "effect/ai";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -563,6 +564,9 @@ const launchesThread = McpToolAccess.startsThreads(
           parentThreadId: launchParentThreadId,
           kind: "launched",
         });
+      // Fork-only: a launch may opt out of telling its parent when it is done.
+      if (launchParentThreadId !== null && input.notifyParent === false)
+        yield* ForkParentNotify.optOutIfAvailable(thread.id);
       // A retry leaves the thread's group to the user. One that raced the first call only
       // shows as resumed.
       if (caller !== undefined && !replaying && !result.resumed)

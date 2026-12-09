@@ -5,6 +5,7 @@ One page that lists everything agents and scripts are waiting on you for: decisi
 - Each machine keeps its own cards. The machine serving the page also shows the cards of every linked machine running the fork.
 - Answering a card sends `[T3 Inbox] <title>: <option>` (plus your comment) to the card's thread as **your** message, not an agent's.
 - Settling, archiving or deleting a thread dismisses its open cards: cards it posted, cards whose answer goes to it, and cards that name it with `--about-thread`. Nothing is sent to the thread. Only threads on the card's own machine count; a thread from another machine never dismisses a card.
+- Open cards are listed by category: login, merge, alert, design call, decision, info. Within one, cards that hold up more come first, then the oldest.
 - Questions an agent asked inside a thread (AskUserQuestion) show as read-only rows under "Questions waiting in threads".
 
 ## Keys
@@ -44,7 +45,7 @@ Either way the thread gets one message from you: `[T3 Inbox] <title>: comment`, 
 
 - Open the server's `https://` address (for example its Tailscale Serve address) in the phone's browser and add it to the home screen. Web push needs https.
 - On the Inbox page, turn on notifications for this device. A test notification arrives at once.
-- Only decision and login cards notify. Cards posted within 3 minutes of each other arrive as one notification ("3 cards waiting").
+- Cards notify by category. Login, merge and alert cards notify at once. Design and decision cards (questions included) wait: they ride along with the next notification, or go out together at most every 30 minutes. Info cards never notify. Cards posted within 3 minutes of each other arrive as one notification ("3 cards waiting").
 - Nothing is sent while an Inbox page is open on any device, or during quiet hours (set on the same page). Held cards notify when quiet hours end.
 - Login codes are never put in a notification.
 
@@ -64,6 +65,7 @@ Every command takes `--base-dir` like other `t3` commands and talks to the runni
 `post` flags:
 
 - `--kind decision|question|login|info` and `--title` are required.
+- `--category login|merge|alert|design|decision|info`: the card's place in the list and how it notifies (also on `update`). Default: `login` for login cards, `info` for info cards, else `decision`.
 - `--body <markdown>`; `--body -` reads stdin.
 - `--option id:label[:primary|danger][:comment][:keep-open]`, repeat up to 9. `comment` means the user must say why. `keep-open` makes a button that only wakes your script: picking it records `lastTap` (`optionId`, `at`, `count`), keeps the card open, and sends nothing to any thread. The card shows "You picked …" until you update it.
 - `--recommend <option id>`, `--link label=url` (repeatable).

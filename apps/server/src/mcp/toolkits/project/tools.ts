@@ -168,6 +168,13 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
       }),
     ),
     clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
+    // Fork-only: the launching thread hears when this one is done or stuck, unless false.
+    notifyParent: Schema.optional(
+      Schema.Boolean.annotate({
+        description:
+          "Default true: you get a `[T3 child idle]` message when it finishes with nothing pending, or waits on the user.",
+      }),
+    ),
     /** Set by a linked environment launching its agent's delegated task here; ignored otherwise. */
     delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
     /** Set by a linked environment whose workflow run this thread is a step of; ignored otherwise. */

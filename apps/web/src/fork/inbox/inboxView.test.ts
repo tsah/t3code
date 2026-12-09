@@ -24,6 +24,7 @@ import {
 const item = (id: string, overrides: Partial<ForkInboxItem> = {}): ForkInboxItem => ({
   id,
   kind: "decision",
+  category: null,
   status: "open",
   title: id,
   body: "",

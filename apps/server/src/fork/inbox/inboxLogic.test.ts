@@ -107,8 +107,11 @@ describe("compareEntries", () => {
     item: card({ id, ...overrides }),
   });
 
-  it("puts open logins first, then decisions by work held up and age, then closed newest first", () => {
+  it("puts open cards by category, then by work held up and age, then closed newest first", () => {
     const sorted = [
+      entry("alert", { kind: "info", category: "alert" }),
+      entry("merge", { category: "merge" }),
+      entry("design", { category: "design" }),
       entry("closed-old", { status: "answered", updatedAt: "2026-12-08T09:00:00.000Z" }),
       entry("info", { kind: "info" }),
       entry("decision-new", { createdAt: "2026-12-08T11:00:00.000Z" }),
@@ -119,6 +122,9 @@ describe("compareEntries", () => {
     ].sort(compareEntries);
     expect(sorted.map((e) => e.item.id)).toEqual([
       "login",
+      "merge",
+      "alert",
+      "design",
       "decision-blocking",
       "decision-old",
       "decision-new",
@@ -159,18 +165,20 @@ describe("inQuietHours", () => {
 
 describe("pushMessage", () => {
   it("names a lone card, and bundles several into a count", () => {
-    const login = { kind: "login", title: "AWS prod read" };
-    const merge = { kind: "decision", title: "Merge PR 42?" };
+    const login = { kind: "login" as const, category: null, title: "AWS prod read" };
+    const merge = { kind: "decision" as const, category: "merge" as const, title: "Merge PR 42?" };
     expect(pushMessage([login], [login])).toMatchObject({
       title: "Login request",
       body: "AWS prod read",
     });
+    expect(pushMessage([merge], [merge]).title).toBe("Merge waiting");
     expect(pushMessage([login, merge], [merge])).toMatchObject({
       title: "2 cards waiting",
       body: "Merge PR 42?",
     });
     const many = Array.from({ length: 5 }, (_, index) => ({
-      kind: "decision",
+      kind: "decision" as const,
+      category: null,
       title: `c${index}`,
     }));
     expect(pushMessage(many, many).body).toBe("c0 · c1 · c2 and 2 more");

@@ -87,6 +87,7 @@ T3 Code is an open-source control plane for coding agents. It gives the coding a
 - [Annotate replies](./annotate.md) — Quote and comment on assistant replies with vim-style keys (fork-only).
 - [Fork self-update](./fork-self-update.md) — The locally built fork app builds new `tsah/fork` commits and restarts into them (fork-only).
 - [Inbox](./inbox.md) — One page for decisions, questions and sign-ins agents and scripts are waiting on, with phone notifications (fork-only).
+- [Launched-thread reports](./launched-thread-reports.md) — A thread started with `t3_thread_launch` tells its parent when it is done or stuck (fork-only).
 
 ### Providers
 

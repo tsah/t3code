@@ -4,20 +4,28 @@
  */
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-import type {
-  ForkInboxEntry,
-  ForkInboxItem,
-  ForkInboxKind,
-  ForkInboxOption,
-  ForkInboxOptionInput,
-  ForkInboxPostInput,
-  ForkInboxQuietHours,
-  ForkInboxUpdateInput,
-  ThreadId,
+import {
+  type ForkInboxCategory,
+  FORK_INBOX_CATEGORY_RANK,
+  forkInboxCategoryOf,
+  type ForkInboxEntry,
+  type ForkInboxItem,
+  type ForkInboxOption,
+  type ForkInboxOptionInput,
+  type ForkInboxPostInput,
+  type ForkInboxQuietHours,
+  type ForkInboxUpdateInput,
+  type ThreadId,
 } from "@t3tools/contracts";
 
-/** Kinds that send a push. Questions and info never do. */
-export const NOTIFYING_KINDS: ReadonlySet<ForkInboxKind> = new Set(["decision", "login"]);
+/** Categories that push as soon as they arrive. */
+export const URGENT_CATEGORIES: ReadonlySet<ForkInboxCategory> = new Set([
+  "login",
+  "merge",
+  "alert",
+]);
+/** Categories that push only in a batch, at most once per `DIGEST_INTERVAL_MS`. Info never pushes. */
+export const BATCHED_CATEGORIES: ReadonlySet<ForkInboxCategory> = new Set(["design", "decision"]);
 
 /** Closed cards stay listed this long, so the user sees what was just answered. */
 export const CLOSED_VISIBLE_MS = 24 * 60 * 60 * 1000;
@@ -87,6 +95,7 @@ export const cardFromPost = (input: {
   return {
     id: input.id,
     kind: post.kind,
+    category: post.category ?? null,
     status: "open",
     title: post.title,
     body: post.body ?? "",
@@ -142,6 +151,7 @@ export const applyUpdate = (
   return {
     ...item,
     title: update.title ?? item.title,
+    category: update.category === undefined ? item.category : update.category,
     body: update.body ?? item.body,
     options,
     recommendation,
@@ -156,10 +166,8 @@ export const applyUpdate = (
 export const isExpired = (item: ForkInboxItem, nowMs: number): boolean =>
   item.status === "open" && item.expiresAt !== null && Date.parse(item.expiresAt) <= nowMs;
 
-const KIND_ORDER: Record<ForkInboxKind, number> = { login: 0, decision: 1, question: 2, info: 3 };
-
 /**
- * Open cards first: logins (they expire), then decisions, questions, info. Within a kind, cards
+ * Open cards first, by category: login, merge, alert, design, decision, info. Within one, cards
  * that hold up more work come first, then the oldest. Closed cards follow, newest first.
  */
 export const compareEntries = (a: ForkInboxEntry, b: ForkInboxEntry): number => {
@@ -167,8 +175,10 @@ export const compareEntries = (a: ForkInboxEntry, b: ForkInboxEntry): number => 
   const bOpen = b.item.status === "open";
   if (aOpen !== bOpen) return aOpen ? -1 : 1;
   if (!aOpen) return b.item.updatedAt.localeCompare(a.item.updatedAt);
-  const kind = KIND_ORDER[a.item.kind] - KIND_ORDER[b.item.kind];
-  if (kind !== 0) return kind;
+  const rank =
+    FORK_INBOX_CATEGORY_RANK[forkInboxCategoryOf(a.item)] -
+    FORK_INBOX_CATEGORY_RANK[forkInboxCategoryOf(b.item)];
+  if (rank !== 0) return rank;
   const holds = b.item.holdsUp.length - a.item.holdsUp.length;
   if (holds !== 0) return holds;
   return a.item.createdAt.localeCompare(b.item.createdAt);

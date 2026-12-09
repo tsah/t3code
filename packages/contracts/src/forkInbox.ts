@@ -29,6 +29,36 @@ export const ForkInboxStatus = Schema.Literals([
 ]);
 export type ForkInboxStatus = typeof ForkInboxStatus.Type;
 
+/**
+ * What a card is about, which sets its place in the Inbox and how it notifies. Most urgent first:
+ * login, merge, alert, design, decision, info. A card without one takes it from its kind.
+ */
+export const ForkInboxCategory = Schema.Literals([
+  "login",
+  "merge",
+  "alert",
+  "design",
+  "decision",
+  "info",
+]);
+export type ForkInboxCategory = typeof ForkInboxCategory.Type;
+
+export const FORK_INBOX_CATEGORY_RANK: Readonly<Record<ForkInboxCategory, number>> = {
+  login: 0,
+  merge: 1,
+  alert: 2,
+  design: 3,
+  decision: 4,
+  info: 5,
+};
+
+/** The card's category: its own, else login, info, or decision by kind. */
+export const forkInboxCategoryOf = (item: {
+  readonly kind: ForkInboxKind;
+  readonly category: ForkInboxCategory | null;
+}): ForkInboxCategory =>
+  item.category ?? (item.kind === "login" ? "login" : item.kind === "info" ? "info" : "decision");
+
 export const ForkInboxOptionStyle = Schema.Literals(["default", "primary", "danger"]);
 export type ForkInboxOptionStyle = typeof ForkInboxOptionStyle.Type;
 
@@ -83,6 +113,8 @@ export type ForkInboxTap = typeof ForkInboxTap.Type;
 export const ForkInboxItem = Schema.Struct({
   id: TrimmedNonEmptyString,
   kind: ForkInboxKind,
+  /** Null: taken from the kind (see `forkInboxCategoryOf`). */
+  category: Schema.NullOr(ForkInboxCategory).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   status: ForkInboxStatus,
   title: TrimmedNonEmptyString,
   /** Markdown. */
@@ -133,6 +165,7 @@ export type ForkInboxOptionInput = typeof ForkInboxOptionInput.Type;
 /** What an agent or script posts. */
 export const ForkInboxPostInput = Schema.Struct({
   kind: ForkInboxKind,
+  category: Schema.optional(ForkInboxCategory),
   title: TrimmedNonEmptyString,
   body: Schema.optional(Schema.String),
   options: Schema.optional(Schema.Array(ForkInboxOptionInput)),
@@ -157,6 +190,7 @@ export const ForkInboxUpdateInput = Schema.Struct({
   id: TrimmedNonEmptyString,
   title: Schema.optional(TrimmedNonEmptyString),
   body: Schema.optional(Schema.String),
+  category: Schema.optional(Schema.NullOr(ForkInboxCategory)),
   options: Schema.optional(Schema.Array(ForkInboxOptionInput)),
   recommendation: Schema.optional(Schema.NullOr(Schema.String)),
   links: Schema.optional(Schema.Array(ForkInboxLink)),
