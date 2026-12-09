@@ -38,7 +38,10 @@ base="$(node -p 'require("./apps/server/package.json").version')"
 version="${base%%-*}-fork.$(date -u +%Y%m%d%H%M)"
 echo "Building t3 ${version} from ${commit} with Node ${node_version}"
 
-pnpm install --frozen-lockfile
+# Non-login shells (ssh, services) may not have mise's node bin, where pnpm lives, on PATH.
+pnpm_bin="$(command -v pnpm || ls -d "$HOME"/.local/share/mise/installs/node/*/bin/pnpm 2>/dev/null | tail -1)"
+[ -n "$pnpm_bin" ] || { echo "pnpm not found" >&2; exit 1; }
+run "$pnpm_bin" install --frozen-lockfile
 run node scripts/update-release-package-versions.ts "$version"
 run node_modules/.bin/vp run build:desktop:bundle
 cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target "$rust_target"
