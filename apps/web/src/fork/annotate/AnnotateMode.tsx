@@ -611,7 +611,7 @@ function AnnotateMode({
                 key={reply.messageId}
                 ref={setSource}
                 data-annotate-source={reply.messageId}
-                className="mx-auto max-w-3xl"
+                className="mx-auto w-full max-w-(--chat-content-max-width)"
                 onMouseUp={onMouseUp}
               >
                 <ChatMarkdown
@@ -625,7 +625,7 @@ function AnnotateMode({
                 />
               </div>
             ) : (
-              <p className="mx-auto max-w-3xl text-muted-foreground text-sm">
+              <p className="mx-auto w-full max-w-(--chat-content-max-width) text-muted-foreground text-sm">
                 {gt`This thread has no assistant replies to annotate yet.`}
               </p>
             )}
