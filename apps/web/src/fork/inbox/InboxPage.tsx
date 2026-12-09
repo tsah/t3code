@@ -236,6 +236,11 @@ function CardDetail({
   const answerable = isAnswerable(item);
   const option = item.options.find((candidate) => candidate.id === selectedOptionId) ?? null;
   const blocker = answerBlocker(item, option, comment);
+  // Once the poster replaces the tapped button, the card has moved on.
+  const tappedOption =
+    item.lastTap === null
+      ? null
+      : (item.options.find((candidate) => candidate.id === item.lastTap?.optionId) ?? null);
   const snoozeChoiceLabel = (choice: SnoozeChoice) =>
     choice === "later"
       ? gt`In 3 hours`
@@ -290,9 +295,9 @@ function CardDetail({
         </div>
       ) : null}
 
-      {item.lastTap !== null && open ? (
+      {tappedOption !== null && open ? (
         <p className="text-muted-foreground text-sm">
-          {gt`You picked ${{ option: item.options.find((candidate) => candidate.id === item.lastTap?.optionId)?.label ?? item.lastTap.optionId }} ${{ when: formatRelativeTimeLabel(item.lastTap.at) }}. This card updates when it is ready.`}
+          {gt`You picked ${{ option: tappedOption.label }} ${{ when: formatRelativeTimeLabel(item.lastTap?.at ?? item.updatedAt) }}. This card updates when it is ready.`}
         </p>
       ) : null}
 
@@ -407,6 +412,10 @@ function CardDetail({
             <Button variant="ghost-muted" disabled={busy} onClick={onSkip}>
               <T>Skip</T>
               <Kbd>s</Kbd>
+            </Button>
+            <Button variant="ghost-muted" disabled={busy} onClick={onDismiss}>
+              <T>Dismiss</T>
+              <Kbd>d</Kbd>
             </Button>
             {onOpenThread !== null ? (
               <Button variant="ghost-muted" onClick={onOpenThread}>
@@ -787,7 +796,8 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
         environmentId: entry.environmentId,
         id: entry.item.id,
         action,
-        ...(action === "answer" && optionId !== undefined ? { optionId } : {}),
+        // A pick of a button the poster has since removed is dropped, not sent.
+        ...(action === "answer" && option !== null ? { optionId: option.id } : {}),
         ...(action !== "dismiss" && comment.trim() !== "" ? { comment } : {}),
       },
     });
@@ -943,7 +953,7 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
         void run(focused, "skip");
         return;
       case "dismiss":
-        if (focused.item.status !== "open" || isAnswerable(focused.item)) return;
+        if (focused.item.status !== "open") return;
         event.preventDefault();
         void run(focused, "dismiss");
         return;

@@ -21,7 +21,7 @@ One page that lists everything agents and scripts are waiting on you for: decisi
 | `a`                 | Annotate the card (below)                                                                             |
 | `z`                 | Snooze the card (then `1` in 3 hours, `2` tomorrow 9:00, `3` Monday 9:00); on a snoozed card, wake it |
 | `s`                 | Skip (the thread is told you skipped)                                                                 |
-| `d`                 | Dismiss (nothing is sent)                                                                             |
+| `d`                 | Dismiss any open card, including decisions (nothing is sent)                                          |
 | `o`                 | Open the card's thread                                                                                |
 | `g`                 | Open a login card's approval page                                                                     |
 
