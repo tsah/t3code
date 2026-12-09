@@ -252,6 +252,12 @@ it.effect(
         sourceThreadId: active,
         answerToThreadId: active,
       });
+      // A thread this machine does not know, such as a peer's on another machine.
+      const aboutElsewhere = yield* store.post({
+        post: { ...decision, dedupeKey: "f", aboutThreads: [ThreadId.make("thread:on-peer")] },
+        sourceThreadId: active,
+        answerToThreadId: active,
+      });
       yield* closeCardsOfDoneThreads(store);
       const status = (id: string) => store.get(id).pipe(Effect.map((item) => item?.status));
       expect(yield* status(onSettled.id)).toBe("dismissed");
@@ -259,6 +265,7 @@ it.effect(
       expect(yield* status(onActive.id)).toBe("open");
       expect(yield* status(fromScript.id)).toBe("open");
       expect(yield* status(aboutWorker.id)).toBe("dismissed");
+      expect(yield* status(aboutElsewhere.id)).toBe("open");
       expect((yield* store.get(onSettled.id))?.resolution).toMatchObject({
         by: "user",
         delivery: "none",

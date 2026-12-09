@@ -4,7 +4,7 @@ One page that lists everything agents and scripts are waiting on you for: decisi
 
 - Each machine keeps its own cards. The machine serving the page also shows the cards of every linked machine running the fork.
 - Answering a card sends `[T3 Inbox] <title>: <option>` (plus your comment) to the card's thread as **your** message, not an agent's.
-- Settling, archiving or deleting a thread dismisses its open cards: cards it posted, cards whose answer goes to it, and cards that name it with `--about-thread`. Nothing is sent to the thread.
+- Settling, archiving or deleting a thread dismisses its open cards: cards it posted, cards whose answer goes to it, and cards that name it with `--about-thread`. Nothing is sent to the thread. Only threads on the card's own machine count; a thread from another machine never dismisses a card.
 - Questions an agent asked inside a thread (AskUserQuestion) show as read-only rows under "Questions waiting in threads".
 
 ## Keys

@@ -236,7 +236,11 @@ export const cardThreads = (
   ),
 ];
 
-/** A thread the user is done with: settled by hand, archived, deleted, or no longer here. */
+/**
+ * A thread the user is done with: settled by hand, archived or deleted. A thread this machine
+ * does not know (null) is not done: it may live on another machine, such as a peer that posted
+ * here, and its state is unknown.
+ */
 export const isThreadDone = (
   shell: {
     readonly settledOverride: "settled" | "active" | null;
@@ -244,10 +248,8 @@ export const isThreadDone = (
     readonly deletedAt: unknown;
   } | null,
 ): boolean =>
-  shell === null ||
-  shell.settledOverride === "settled" ||
-  shell.archivedAt !== null ||
-  shell.deletedAt !== null;
+  shell !== null &&
+  (shell.settledOverride === "settled" || shell.archivedAt !== null || shell.deletedAt !== null);
 
 /** Whether the user put the card away and its time has not come yet. */
 export const isSnoozed = (item: ForkInboxItem, nowMs: number): boolean =>
