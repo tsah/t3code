@@ -5,7 +5,13 @@
  * message. Questions agents asked inside threads are listed below, to open there.
  */
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ForkInboxEntry, ForkInboxItem, ThreadId } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type ForkInboxEntry,
+  type ForkInboxItem,
+  MessageId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import {
@@ -16,6 +22,7 @@ import {
   InboxIcon,
   KeyRoundIcon,
   MessageCircleQuestionIcon,
+  HighlighterIcon,
   SquareCheckBigIcon,
   InfoIcon,
 } from "lucide-react";
@@ -43,6 +50,9 @@ import { environmentQueryDataAtom, formatEnvironmentQueryError } from "../../sta
 import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { AnnotateSurface } from "../annotate/AnnotateMode";
+import type { Annotation } from "../annotate/annotate.logic";
+import { discardAnnotations } from "../annotate/annotateStore";
 import { currentSubscription, deviceLabel, pushSupport, subscribe, unsubscribe } from "./inboxPush";
 import {
   forkInboxAnswer,
@@ -54,7 +64,9 @@ import {
   forkInboxPushUnsubscribe,
 } from "./inboxState";
 import {
+  annotationsAnswerText,
   answerBlocker,
+  canAnnotate,
   entryKey,
   focusedEntry,
   isAnswerable,
@@ -183,6 +195,7 @@ function CardDetail({
   onSkip,
   onDismiss,
   onOpenThread,
+  onAnnotate,
 }: {
   entry: ForkInboxEntry;
   selectedOptionId: string | null;
@@ -192,10 +205,12 @@ function CardDetail({
   commentRef: React.RefObject<HTMLTextAreaElement | null>;
   onPick: (optionId: string) => void;
   onComment: (text: string) => void;
-  onSend: () => void;
+  /** `openThread`: also go to the thread to follow the reply. */
+  onSend: (openThread: boolean) => void;
   onSkip: () => void;
   onDismiss: () => void;
   onOpenThread: (() => void) | null;
+  onAnnotate: (() => void) | null;
 }) {
   const gt = useGT();
   const kindLabel = useKindLabel();
@@ -209,7 +224,7 @@ function CardDetail({
   const onCommentKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
-      onSend();
+      onSend(event.shiftKey);
     } else if (event.key === "Escape") {
       event.preventDefault();
       event.currentTarget.blur();
@@ -332,16 +347,31 @@ function CardDetail({
             onKeyDown={onCommentKey}
             placeholder={
               option?.requiresComment === true
-                ? gt`Say why (required). ⌘/Ctrl+Enter sends.`
-                : gt`Comment (optional). ⌘/Ctrl+Enter sends.`
+                ? gt`Say why (required). ⌘/Ctrl+Enter sends; add Shift to open the thread too.`
+                : gt`Comment (optional). ⌘/Ctrl+Enter sends; add Shift to open the thread too.`
             }
             rows={3}
           />
           <div className="flex flex-wrap items-center gap-2">
-            <Button disabled={blocker !== null || busy} onClick={onSend}>
+            <Button disabled={blocker !== null || busy} onClick={() => onSend(false)}>
               <T>Send</T>
               <Kbd>↵</Kbd>
             </Button>
+            <Button
+              variant="outline"
+              disabled={blocker !== null || busy || onOpenThread === null}
+              onClick={() => onSend(true)}
+            >
+              <T>Send and open thread</T>
+              <Kbd>⇧↵</Kbd>
+            </Button>
+            {onAnnotate !== null ? (
+              <Button variant="ghost-muted" disabled={busy} onClick={onAnnotate}>
+                <HighlighterIcon />
+                <T>Annotate</T>
+                <Kbd>a</Kbd>
+              </Button>
+            ) : null}
             <Button variant="ghost-muted" disabled={busy} onClick={onSkip}>
               <T>Skip</T>
               <Kbd>s</Kbd>
@@ -368,6 +398,13 @@ function CardDetail({
             {item.kind === "login" ? <T>Dismiss</T> : <T>Got it</T>}
             <Kbd>d</Kbd>
           </Button>
+          {onAnnotate !== null ? (
+            <Button variant="ghost-muted" disabled={busy} onClick={onAnnotate}>
+              <HighlighterIcon />
+              <T>Annotate</T>
+              <Kbd>a</Kbd>
+            </Button>
+          ) : null}
           {onOpenThread !== null ? (
             <Button variant="ghost-muted" onClick={onOpenThread}>
               <T>Open thread</T>
@@ -529,6 +566,41 @@ function PushSettings({ environmentId }: { environmentId: EnvironmentId }) {
   );
 }
 
+/** Annotation drafts for a card are kept under this key until sent or discarded. */
+const annotateDraftKey = (entry: ForkInboxEntry): string => `inbox:${entryKey(entry)}`;
+
+/** Annotation mode over a card's text; the result is sent as the answer to the card's thread. */
+function CardAnnotate({
+  entry,
+  onClose,
+  onSend,
+}: {
+  entry: ForkInboxEntry;
+  onClose: () => void;
+  onSend: (annotations: ReadonlyArray<Annotation>, openThread: boolean) => void;
+}) {
+  const gt = useGT();
+  const { item } = entry;
+  const text = item.body.trim() !== "" ? item.body : item.title;
+  return (
+    <AnnotateSurface
+      draftKey={annotateDraftKey(entry)}
+      replies={[{ messageId: MessageId.make(`fork-inbox-card:${item.id}`), text }]}
+      initialMessageId={null}
+      environmentId={entry.environmentId}
+      title={gt`Annotate card: ${{ title: item.title }}`}
+      emptyText=""
+      onClose={onClose}
+      onFinish={(annotations, primary) => {
+        onSend(annotations, !primary);
+        return true;
+      }}
+      secondaryLabel={gt`Send and open thread`}
+      secondaryHint={gt`send and open thread`}
+    />
+  );
+}
+
 export function InboxPage() {
   const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
   return localEnvironmentId === null ? null : (
@@ -560,6 +632,7 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map());
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [showClosed, setShowClosed] = useState(false);
+  const [annotatingKey, setAnnotatingKey] = useState<string | null>(null);
   const cardPaneRef = useRef<HTMLElement | null>(null);
   const commentRef = useRef<HTMLTextAreaElement | null>(null);
   const pageRef = useRef<HTMLDivElement | null>(null);
@@ -569,6 +642,10 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
   const navigable = showClosed ? entries : openEntries;
   const focused = focusedEntry(navigable, focusKey);
   const focusedKey = focused === null ? null : entryKey(focused);
+  const annotating =
+    annotatingKey === null
+      ? null
+      : (entries.find((entry) => entryKey(entry) === annotatingKey) ?? null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tells the server an Inbox is open, so it holds notifications while the user is looking.
   useEffect(() => {
@@ -593,10 +670,16 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
     return next;
   };
 
-  const run = async (entry: ForkInboxEntry, action: "answer" | "skip" | "dismiss") => {
+  const run = async (
+    entry: ForkInboxEntry,
+    action: "answer" | "skip" | "dismiss",
+    options: { readonly annotations?: string; readonly openThread?: boolean } = {},
+  ) => {
     const key = entryKey(entry);
     const optionId = picks.get(key);
-    const comment = comments.get(key) ?? "";
+    const comment = [comments.get(key) ?? "", options.annotations ?? ""]
+      .filter((part) => part.trim() !== "")
+      .join("\n\n");
     if (action === "answer") {
       const option = entry.item.options.find((candidate) => candidate.id === optionId) ?? null;
       if (answerBlocker(entry.item, option, comment) !== null) return;
@@ -618,7 +701,13 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
       setFocusKey(nextOpenAfter(openEntries, key));
       setPicks((current) => setIn(current, key, undefined));
       setComments((current) => setIn(current, key, undefined));
-      pageRef.current?.focus();
+      if (options.annotations !== undefined) discardAnnotations(annotateDraftKey(entry));
+      const threadId = threadOf(entry);
+      if (options.openThread === true && threadId !== null) {
+        openThread(entry.environmentId, threadId);
+      } else {
+        pageRef.current?.focus();
+      }
     } else {
       setErrors((current) =>
         setIn(current, key, formatEnvironmentQueryError(result.cause, resolve)),
@@ -630,7 +719,22 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
   const threadOf = (entry: ForkInboxEntry) =>
     entry.item.answerToThreadId ?? entry.item.sourceThreadId;
 
+  const sendAnnotations = (
+    entry: ForkInboxEntry,
+    annotations: ReadonlyArray<Annotation>,
+    openThreadAfter: boolean,
+  ) => {
+    setAnnotatingKey(null);
+    pageRef.current?.focus();
+    void run(entry, "answer", {
+      annotations: annotationsAnswerText(annotations),
+      openThread: openThreadAfter,
+    });
+  };
+
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    // Keys in annotate mode reach here through its portal; they are its own.
+    if (annotatingKey !== null) return;
     const target = event.target as HTMLElement;
     if (target.closest("textarea, input, [contenteditable=true]")) return;
     const action = keyAction({
@@ -671,7 +775,12 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
       case "send":
         if (!isAnswerable(focused.item)) return;
         event.preventDefault();
-        void run(focused, "answer");
+        void run(focused, "answer", { openThread: action.openThread });
+        return;
+      case "annotate":
+        if (!canAnnotate(focused.item)) return;
+        event.preventDefault();
+        setAnnotatingKey(key);
         return;
       case "skip":
         if (!isAnswerable(focused.item)) return;
@@ -763,7 +872,9 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
                     onComment={(text) =>
                       setComments((current) => setIn(current, entryKey(focused), text))
                     }
-                    onSend={() => void run(focused, "answer")}
+                    onSend={(openThreadAfter) =>
+                      void run(focused, "answer", { openThread: openThreadAfter })
+                    }
                     onSkip={() => void run(focused, "skip")}
                     onDismiss={() => void run(focused, "dismiss")}
                     onOpenThread={
@@ -771,13 +882,17 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
                         ? null
                         : () => openThread(focused.environmentId, focusedThread)
                     }
+                    onAnnotate={
+                      canAnnotate(focused.item) ? () => setAnnotatingKey(entryKey(focused)) : null
+                    }
                   />
                 </>
               )}
               <p className="hidden text-center text-muted-foreground text-xs md:block">
                 <T>
-                  j/k scroll · h/l previous/next card · 1–9 pick · c comment · Enter send · s skip ·
-                  d dismiss · o open thread · g open login page
+                  j/k scroll · h/l previous/next card · 1–9 pick · c comment · Enter send ·
+                  Shift+Enter send and open thread · a annotate · s skip · d dismiss · o open thread
+                  · g open login page
                 </T>
               </p>
             </div>
@@ -844,6 +959,19 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
           </aside>
         </div>
       </div>
+      {annotating !== null ? (
+        <CardAnnotate
+          key={annotatingKey}
+          entry={annotating}
+          onClose={() => {
+            setAnnotatingKey(null);
+            pageRef.current?.focus();
+          }}
+          onSend={(annotations, openThreadAfter) =>
+            sendAnnotations(annotating, annotations, openThreadAfter)
+          }
+        />
+      ) : null}
     </SidebarInset>
   );
 }

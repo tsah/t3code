@@ -68,10 +68,11 @@ export type InboxKeyAction =
   | { readonly type: "scrollPage"; readonly step: number }
   | { readonly type: "pick"; readonly index: number }
   | { readonly type: "comment" }
-  | { readonly type: "send" }
+  | { readonly type: "send"; readonly openThread: boolean }
   | { readonly type: "skip" }
   | { readonly type: "dismiss" }
   | { readonly type: "openThread" }
+  | { readonly type: "annotate" }
   | { readonly type: "openLogin" };
 
 /**
@@ -102,13 +103,15 @@ export function keyAction(input: {
     case "c":
       return { type: "comment" };
     case "Enter":
-      return { type: "send" };
+      return { type: "send", openThread: input.shift === true };
     case "s":
       return { type: "skip" };
     case "d":
       return { type: "dismiss" };
     case "o":
       return { type: "openThread" };
+    case "a":
+      return { type: "annotate" };
     case "g":
       return { type: "openLogin" };
   }
@@ -119,3 +122,29 @@ export function keyAction(input: {
 /** Open cards that ask the user to decide or sign in: the sidebar's count. */
 export const waitingCount = (entries: ReadonlyArray<ForkInboxEntry>): number =>
   entries.filter((entry) => entry.item.status === "open" && entry.item.kind !== "info").length;
+
+/** An open card whose answer has a thread to go to can be annotated. */
+export const canAnnotate = (item: ForkInboxItem): boolean =>
+  item.status === "open" && item.answerToThreadId !== null;
+
+/** Card annotations as answer text: each quote as a block quote, its note below it, in text order. */
+export function annotationsAnswerText(
+  annotations: ReadonlyArray<{
+    readonly start: number;
+    readonly note: string;
+    readonly selector: { readonly text: string };
+  }>,
+): string {
+  return annotations
+    .toSorted((left, right) => left.start - right.start)
+    .map((annotation) => {
+      const quote = annotation.selector.text
+        .trim()
+        .split("\n")
+        .map((line) => (line.trim() === "" ? ">" : `> ${line}`))
+        .join("\n");
+      const note = annotation.note.trim();
+      return note === "" ? quote : `${quote}\n\n${note}`;
+    })
+    .join("\n\n");
+}

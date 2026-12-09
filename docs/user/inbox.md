@@ -9,20 +9,31 @@ One page that lists everything agents and scripts are waiting on you for: decisi
 
 ## Keys
 
-| Key                 | Does                                   |
-| ------------------- | -------------------------------------- |
-| `j` / `k`, ↓/↑      | Scroll the card                        |
-| Space / Shift+Space | Scroll the card a page                 |
-| `h` / `l`, ←/→      | Previous / next card                   |
-| `1`–`9`             | Pick an option                         |
-| `c`                 | Write a comment (`⌘/Ctrl+Enter` sends) |
-| `Enter`             | Send the picked option                 |
-| `s`                 | Skip (the thread is told you skipped)  |
-| `d`                 | Dismiss (nothing is sent)              |
-| `o`                 | Open the card's thread                 |
-| `g`                 | Open a login card's approval page      |
+| Key                 | Does                                           |
+| ------------------- | ---------------------------------------------- |
+| `j` / `k`, ↓/↑      | Scroll the card                                |
+| Space / Shift+Space | Scroll the card a page                         |
+| `h` / `l`, ←/→      | Previous / next card                           |
+| `1`–`9`             | Pick an option                                 |
+| `c`                 | Write a comment (`⌘/Ctrl+Enter` sends)         |
+| `Enter`             | Send the picked option and comment             |
+| `Shift+Enter`       | Send, then open the thread to follow the reply |
+| `a`                 | Annotate the card (below)                      |
+| `s`                 | Skip (the thread is told you skipped)          |
+| `d`                 | Dismiss (nothing is sent)                      |
+| `o`                 | Open the card's thread                         |
+| `g`                 | Open a login card's approval page              |
 
 The card list and the card scroll separately.
+
+## Annotate a card
+
+`a` (or **Annotate**) opens the card's text in [annotation mode](annotate.md): quote passages and add a note to each. Any open card whose answer goes to a thread can be annotated.
+
+- `⌘/Ctrl+Enter` sends and keeps you in the Inbox.
+- `⌘/Ctrl+Shift+Enter` sends, then opens the thread so you can follow the reply.
+
+Either way the thread gets one message from you: `[T3 Inbox] <title>: comment`, then each quote as a `>` block with its note, so the thread knows which card and which lines you mean. The card closes as answered. A picked option and a typed comment go along with it. `Esc` leaves and keeps the notes until you send or discard them (in memory only).
 
 ## Phone notifications
 

@@ -1,6 +1,7 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
+  type EnvironmentId,
   type MessageId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -84,7 +85,7 @@ function pageKeyFraction(event: React.KeyboardEvent): number | null {
   return null;
 }
 
-interface Reply {
+export interface AnnotateReply {
   readonly messageId: MessageId;
   readonly text: string;
 }
@@ -132,10 +133,11 @@ function AnnotateOpen(props: {
   if (picked === undefined) {
     return <ReplyPicker replies={onScreen} onPick={setPicked} onCancel={closeAnnotateMode} />;
   }
-  return <AnnotateMode {...props} initialMessageId={picked} />;
+  return <ThreadAnnotateMode {...props} initialMessageId={picked} />;
 }
 
-function AnnotateMode({
+/** Annotation mode over a thread's replies; the result goes into the thread's composer. */
+function ThreadAnnotateMode({
   threadKey,
   threadRef,
   composerRef,
@@ -149,6 +151,92 @@ function AnnotateMode({
 }) {
   const gt = useGT();
   const turnItems = useTimelineVisibleTurnItems(threadRef);
+  const seen = new Set<string>();
+  const replies: AnnotateReply[] = [];
+  for (const { item } of turnItems) {
+    if (item.type !== "assistant_message" || item.text.trim().length === 0) continue;
+    if (seen.has(item.messageId)) continue;
+    seen.add(item.messageId);
+    replies.push({ messageId: item.messageId, text: item.text });
+  }
+
+  const finish = (annotations: ReadonlyArray<Annotation>, send: boolean): boolean => {
+    const composer = composerRef.current;
+    const text = annotationsComposerText(
+      threadRef,
+      annotations,
+      replies.map((reply) => reply.messageId),
+    );
+    if (!composer?.insertTextAtEnd(text, { ensureLeadingBoundary: true })) {
+      toastManager.add({
+        type: "warning",
+        title: gt`The composer is not ready`,
+        description: gt`Your annotations are kept. Try again after the connection or pending input is resolved.`,
+      });
+      return false;
+    }
+    discardAnnotations(threadKey);
+    closeAnnotateMode();
+    if (send) composer.submit();
+    else composer.focusAtEnd();
+    return true;
+  };
+
+  return (
+    <AnnotateSurface
+      draftKey={threadKey}
+      replies={replies}
+      initialMessageId={initialMessageId}
+      threadRef={threadRef}
+      title={gt`Annotate`}
+      emptyText={gt`This thread has no assistant replies to annotate yet.`}
+      onClose={() => {
+        closeAnnotateMode();
+        composerRef.current?.focusAtEnd();
+      }}
+      onFinish={finish}
+      secondaryLabel={gt`Add to composer`}
+      secondaryHint={gt`to composer`}
+    />
+  );
+}
+
+/**
+ * The full-screen annotation surface over one or more markdown texts. Drafts live in the annotate
+ * store under `draftKey`; `onFinish` takes them and returns false to keep the surface open.
+ */
+export function AnnotateSurface({
+  draftKey: threadKey,
+  replies,
+  initialMessageId,
+  threadRef,
+  environmentId,
+  title,
+  emptyText,
+  onClose,
+  onFinish,
+  secondaryLabel,
+  secondaryHint,
+}: {
+  readonly draftKey: string;
+  readonly replies: ReadonlyArray<AnnotateReply>;
+  /** The reply to open on; the last one when null or gone. */
+  readonly initialMessageId: string | null;
+  readonly threadRef?: ScopedThreadRef | undefined;
+  /** For links in the text when there is no thread. */
+  readonly environmentId?: EnvironmentId | undefined;
+  readonly title: string;
+  readonly emptyText: string;
+  readonly onClose: () => void;
+  /**
+   * `primary` is false for mod+Shift+Enter and the secondary button. Returns false to keep the
+   * surface open.
+   */
+  readonly onFinish: (annotations: ReadonlyArray<Annotation>, primary: boolean) => boolean;
+  readonly secondaryLabel: string;
+  readonly secondaryHint: string;
+}) {
+  const gt = useGT();
   const annotations = useAnnotations(threadKey);
   const [replyIndex, setReplyIndex] = useState<number | null>(null);
   const [cursor, setCursor] = useState(0);
@@ -160,14 +248,6 @@ function AnnotateMode({
   const scrollerRef = useRef<HTMLDivElement>(null);
   const releasingFocusRef = useRef(false);
 
-  const seen = new Set<string>();
-  const replies: Reply[] = [];
-  for (const { item } of turnItems) {
-    if (item.type !== "assistant_message" || item.text.trim().length === 0) continue;
-    if (seen.has(item.messageId)) continue;
-    seen.add(item.messageId);
-    replies.push({ messageId: item.messageId, text: item.text });
-  }
   const replyOrder = replies.map((reply) => reply.messageId);
   const openedOnIndex =
     initialMessageId === null ? -1 : replyOrder.indexOf(initialMessageId as MessageId);
@@ -279,8 +359,7 @@ function AnnotateMode({
 
   const close = () => {
     releasingFocusRef.current = true;
-    closeAnnotateMode();
-    composerRef.current?.focusAtEnd();
+    onClose();
   };
 
   const finish = (send: boolean) => {
@@ -288,23 +367,11 @@ function AnnotateMode({
       toastManager.add({ type: "info", title: gt`Nothing to send yet` });
       return;
     }
-    const composer = composerRef.current;
-    const text = annotationsComposerText(threadRef, annotations, replyOrder);
     releasingFocusRef.current = true;
-    if (!composer?.insertTextAtEnd(text, { ensureLeadingBoundary: true })) {
+    if (!onFinish(annotations, send)) {
       releasingFocusRef.current = false;
       focusSurface();
-      toastManager.add({
-        type: "warning",
-        title: gt`The composer is not ready`,
-        description: gt`Your annotations are kept. Try again after the connection or pending input is resolved.`,
-      });
-      return;
     }
-    discardAnnotations(threadKey);
-    closeAnnotateMode();
-    if (send) composer.submit();
-    else composer.focusAtEnd();
   };
 
   const editNote = (annotation: Annotation) =>
@@ -518,7 +585,7 @@ function AnnotateMode({
     ["c d", gt`edit/delete note`],
     ["[ ]", gt`previous/next reply`],
     [isMacPlatform(navigator.platform) ? "⌘↵" : "Ctrl+Enter", gt`send`],
-    [isMacPlatform(navigator.platform) ? "⌘⇧↵" : "Ctrl+Shift+Enter", gt`to composer`],
+    [isMacPlatform(navigator.platform) ? "⌘⇧↵" : "Ctrl+Shift+Enter", secondaryHint],
     ["Esc", gt`close`],
   ];
 
@@ -534,8 +601,8 @@ function AnnotateMode({
       onKeyDown={onKeyDown}
     >
       <header className="flex items-center gap-3 border-b px-4 py-2 text-sm">
-        <span className="font-medium">{gt`Annotate`}</span>
-        {reply ? (
+        <span className="font-medium">{title}</span>
+        {reply && replies.length > 1 ? (
           <span className="text-muted-foreground">
             {gt`Reply ${{ current: currentIndex + 1 }} of ${{ total: replies.length }}`}
           </span>
@@ -558,7 +625,7 @@ function AnnotateMode({
             disabled={annotations.length === 0}
             onClick={() => finish(false)}
           >
-            {gt`Add to composer`}
+            {secondaryLabel}
           </Button>
           <Button size="xs" disabled={annotations.length === 0} onClick={() => finish(true)}>
             {gt`Send`}
@@ -619,6 +686,7 @@ function AnnotateMode({
                   text={reply.text}
                   cwd={undefined}
                   threadRef={threadRef}
+                  environmentId={environmentId}
                   renderInsights
                   previewMarkdownFences
                   lineBreaks={shouldPreserveAssistantLineBreaks(reply.text)}
@@ -626,7 +694,7 @@ function AnnotateMode({
               </div>
             ) : (
               <p className="mx-auto w-full max-w-(--chat-content-max-width) text-muted-foreground text-sm">
-                {gt`This thread has no assistant replies to annotate yet.`}
+                {emptyText}
               </p>
             )}
           </div>
@@ -656,9 +724,11 @@ function AnnotateMode({
               )}
               onClick={() => jumpTo(annotation)}
             >
-              <span className="text-muted-foreground">
-                {gt`Reply ${{ number: replyOrder.indexOf(annotation.messageId) + 1 }}`}
-              </span>
+              {replies.length > 1 ? (
+                <span className="text-muted-foreground">
+                  {gt`Reply ${{ number: replyOrder.indexOf(annotation.messageId) + 1 }}`}
+                </span>
+              ) : null}
               <span className="line-clamp-2 border-l-2 border-primary/60 pl-2 italic">
                 {annotation.selector.text}
               </span>

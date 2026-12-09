@@ -1,8 +1,15 @@
-import { EnvironmentId, type ForkInboxEntry, type ForkInboxItem } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type ForkInboxEntry,
+  type ForkInboxItem,
+  ThreadId,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  annotationsAnswerText,
   answerBlocker,
+  canAnnotate,
   entryKey,
   focusedEntry,
   isAnswerable,
@@ -112,9 +119,35 @@ describe("keyAction", () => {
     expect(keyAction({ key: "ArrowLeft", modifier: false })).toEqual({ type: "move", step: -1 });
     expect(keyAction({ key: "3", modifier: false })).toEqual({ type: "pick", index: 2 });
     expect(keyAction({ key: "0", modifier: false })).toBeNull();
-    expect(keyAction({ key: "Enter", modifier: false })).toEqual({ type: "send" });
+    expect(keyAction({ key: "Enter", modifier: false })).toEqual({
+      type: "send",
+      openThread: false,
+    });
+    expect(keyAction({ key: "Enter", modifier: false, shift: true })).toEqual({
+      type: "send",
+      openThread: true,
+    });
+    expect(keyAction({ key: "a", modifier: false })).toEqual({ type: "annotate" });
     expect(keyAction({ key: "s", modifier: false })).toEqual({ type: "skip" });
     expect(keyAction({ key: "g", modifier: false })).toEqual({ type: "openLogin" });
     expect(keyAction({ key: "j", modifier: true })).toBeNull();
+  });
+});
+
+describe("annotations", () => {
+  it("can annotate an open card that answers to a thread", () => {
+    const thread = ThreadId.make("thread-1");
+    expect(canAnnotate(item("a", { answerToThreadId: thread }))).toBe(true);
+    expect(canAnnotate(item("b", { answerToThreadId: null }))).toBe(false);
+    expect(canAnnotate(item("c", { answerToThreadId: thread, status: "answered" }))).toBe(false);
+  });
+
+  it("quotes each passage in text order with its note below", () => {
+    expect(
+      annotationsAnswerText([
+        { start: 20, note: "", selector: { text: "second" } },
+        { start: 0, note: " why this? ", selector: { text: "first line\n\nnext line" } },
+      ]),
+    ).toBe("> first line\n>\n> next line\n\nwhy this?\n\n> second");
   });
 });

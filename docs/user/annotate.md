@@ -29,3 +29,5 @@ Notes are optional; an empty note sends a plain quote. In the note field, `Shift
 Leaving with `Esc` keeps your annotations for that thread until you send or discard them, so you can step back into the conversation and return. They are kept in memory only and are lost when the app reloads.
 
 Sending follows the composer's usual rules: while a turn is running, the message is queued or steers the agent depending on your follow-up setting. You can also select text with the mouse and press `a` to annotate it.
+
+Inbox cards can be annotated the same way: press `a` on a card. See [Inbox](inbox.md#annotate-a-card).
