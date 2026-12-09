@@ -38,8 +38,8 @@ base="$(node -p 'require("./apps/server/package.json").version')"
 version="${base%%-*}-fork.$(date -u +%Y%m%d%H%M)"
 echo "Building t3 ${version} from ${commit} with Node ${node_version}"
 
+pnpm install --frozen-lockfile
 run node scripts/update-release-package-versions.ts "$version"
-run node_modules/.bin/vp i 2>/dev/null || run npx --yes vite-plus i
 run node_modules/.bin/vp run build:desktop:bundle
 cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target "$rust_target"
 run node scripts/apply-web-brand-assets.ts production apps/server/dist/client
