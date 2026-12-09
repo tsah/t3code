@@ -290,6 +290,12 @@ function CardDetail({
         </div>
       ) : null}
 
+      {item.lastTap !== null && open ? (
+        <p className="text-muted-foreground text-sm">
+          {gt`You picked ${{ option: item.options.find((candidate) => candidate.id === item.lastTap?.optionId)?.label ?? item.lastTap.optionId }} ${{ when: formatRelativeTimeLabel(item.lastTap.at) }}. This card updates when it is ready.`}
+        </p>
+      ) : null}
+
       {item.login !== null && open ? (
         <section className="flex flex-col gap-2 rounded-lg border border-warning/40 bg-warning/8 p-3">
           {item.login.code !== null ? (
@@ -769,10 +775,10 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
     const comment = [comments.get(key) ?? "", options.annotations ?? ""]
       .filter((part) => part.trim() !== "")
       .join("\n\n");
-    if (action === "answer") {
-      const option = entry.item.options.find((candidate) => candidate.id === optionId) ?? null;
-      if (answerBlocker(entry.item, option, comment) !== null) return;
-    }
+    const option = entry.item.options.find((candidate) => candidate.id === optionId) ?? null;
+    if (action === "answer" && answerBlocker(entry.item, option, comment) !== null) return;
+    // A keep-open option wakes the poster's script; the card stays, to be updated by it.
+    const keepsOpen = action === "answer" && option?.keepOpen === true;
     setBusyKey(key);
     setErrors((current) => setIn(current, key, undefined));
     const result = await answerCommand({
@@ -787,13 +793,13 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
     });
     setBusyKey(null);
     if (result._tag === "Success") {
-      setFocusKey(nextOpenAfter(openEntries, key));
+      setFocusKey(keepsOpen ? key : nextOpenAfter(openEntries, key));
       setPicks((current) => setIn(current, key, undefined));
       setComments((current) => setIn(current, key, undefined));
       if (options.annotations !== undefined) discardAnnotations(annotateDraftKey(entry));
       const threadId = threadOf(entry);
       // Only a comment or annotations start a discussion worth following in the thread.
-      if (options.openThread === true && comment.trim() !== "" && threadId !== null) {
+      if (!keepsOpen && options.openThread === true && comment.trim() !== "" && threadId !== null) {
         openThread(entry.environmentId, threadId);
       } else {
         pageRef.current?.focus();

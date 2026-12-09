@@ -104,6 +104,18 @@ export const answerLocal = Effect.fn("ForkInbox.answerLocal")(function* (input: 
     } else if (comment === null) {
       return yield* refused("invalid", "Pick an option or write a comment.");
     }
+    // A keep-open option only wakes the waiting script; the card stays open.
+    if (option?.keepOpen === true) {
+      return yield* store.tap({ id: item.id, optionId: option.id }).pipe(
+        Effect.catchTags({
+          ForkInboxInputError: (error) =>
+            Effect.fail(
+              refused(error.reason === "not_found" ? "not_found" : "closed", error.message),
+            ),
+          ForkInboxStoreError: Effect.die,
+        }),
+      );
+    }
   }
   const delivers = input.action !== "dismiss" && item.answerToThreadId !== null;
   const at = isoAt(yield* Clock.currentTimeMillis);

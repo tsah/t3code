@@ -45,6 +45,7 @@ const normalizeOptions = (
       label: option.label,
       style: option.style ?? "default",
       requiresComment: option.requiresComment ?? false,
+      keepOpen: option.keepOpen ?? false,
     };
   });
 };
@@ -101,6 +102,7 @@ export const cardFromPost = (input: {
     aboutThreadIds: [...new Set(post.aboutThreads ?? [])],
     expiresAt,
     snoozedUntil: null,
+    lastTap: null,
     createdAt: input.now,
     updatedAt: input.now,
     resolution: null,
@@ -117,6 +119,7 @@ export const repostOnto = (
   id: existing.id,
   // A snooze is the user's; a new version of the card does not undo it.
   snoozedUntil: existing.snoozedUntil,
+  lastTap: existing.lastTap,
   createdAt: existing.createdAt,
   updatedAt: now,
 });

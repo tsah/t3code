@@ -23182,6 +23182,13 @@
   "d4b54aa5a7449f05": "In 3 hours",
   "adc443008282f6bd": "Tomorrow 9:00",
   "08ee1b10eb80fddd": "Monday 9:00",
+  "d39a9e93dd595508": [
+    "You picked ",
+    ["option"],
+    " ",
+    ["when"],
+    ". This card updates when it is ready."
+  ],
   "101f42dd0b8ee86c": "Say why (required). ⌘/Ctrl+Enter sends and opens the thread to discuss; add Shift to stay here.",
   "4863d9ed8b110328": "Comment (optional) to start a discussion. ⌘/Ctrl+Enter sends and opens the thread; add Shift to stay here.",
   "d60579aa279b8176": "Pick an option or write a comment.",

@@ -41,6 +41,7 @@ const OptionParam = Schema.Struct({
   label: TrimmedNonEmptyString,
   style: Schema.optional(Schema.Literals(["default", "primary", "danger"])),
   requiresComment: Schema.optional(Schema.Boolean),
+  keepOpen: Schema.optional(Schema.Boolean),
 });
 
 const InboxPostTool = Tool.make("t3_inbox_post", {
@@ -52,7 +53,8 @@ const InboxPostTool = Tool.make("t3_inbox_post", {
     title: TrimmedNonEmptyString,
     body: Schema.optional(Schema.String).annotate({ description: "Markdown." }),
     options: Schema.optional(Schema.Array(OptionParam)).annotate({
-      description: "Up to 9. `requiresComment` makes the user type why, as for a rejection.",
+      description:
+        "Up to 9. `requiresComment` makes the user type why, as for a rejection. `keepOpen`: picking it only records `lastTap` (count +1) and leaves the card open, sending nothing; use it for a Start button, then update the card.",
     }),
     recommendation: Schema.optional(Schema.String).annotate({ description: "An option id." }),
     links: Schema.optional(Schema.Array(ForkInboxLink)),

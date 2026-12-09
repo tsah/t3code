@@ -38,6 +38,11 @@ export const ForkInboxOption = Schema.Struct({
   style: ForkInboxOptionStyle,
   /** The user must type a comment to pick it, as for "Reject with comment". */
   requiresComment: Schema.Boolean,
+  /**
+   * Picking it records a tap (`lastTap`) and leaves the card open, sending nothing to any
+   * thread: a "Start" button that wakes the waiting script, which then updates the card.
+   */
+  keepOpen: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 });
 export type ForkInboxOption = typeof ForkInboxOption.Type;
 
@@ -67,6 +72,14 @@ export const ForkInboxResolution = Schema.Struct({
 });
 export type ForkInboxResolution = typeof ForkInboxResolution.Type;
 
+/** The latest pick of a `keepOpen` option. `count` grows with every tap. */
+export const ForkInboxTap = Schema.Struct({
+  optionId: Schema.String,
+  at: IsoDateTime,
+  count: Schema.Int,
+});
+export type ForkInboxTap = typeof ForkInboxTap.Type;
+
 export const ForkInboxItem = Schema.Struct({
   id: TrimmedNonEmptyString,
   kind: ForkInboxKind,
@@ -93,6 +106,7 @@ export const ForkInboxItem = Schema.Struct({
   expiresAt: Schema.NullOr(IsoDateTime),
   /** The user put the card away until then; it stays open. Past times mean it is back. */
   snoozedUntil: Schema.NullOr(IsoDateTime).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  lastTap: Schema.NullOr(ForkInboxTap).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   resolution: Schema.NullOr(ForkInboxResolution),
@@ -112,6 +126,7 @@ export const ForkInboxOptionInput = Schema.Struct({
   label: TrimmedNonEmptyString,
   style: Schema.optional(ForkInboxOptionStyle),
   requiresComment: Schema.optional(Schema.Boolean),
+  keepOpen: Schema.optional(Schema.Boolean),
 });
 export type ForkInboxOptionInput = typeof ForkInboxOptionInput.Type;
 

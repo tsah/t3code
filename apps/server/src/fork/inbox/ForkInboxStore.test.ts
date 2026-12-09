@@ -297,3 +297,34 @@ it.effect("a snooze keeps the card open, survives a repost, and wakes with null"
     expect(sends).toEqual([]);
   }).pipe(Effect.provide(Layer.merge(freshStore(), threadsLayer(sends, { value: false }))));
 });
+
+it.effect("a keep-open option records a tap and leaves the card open, sending nothing", () => {
+  const sends: Array<Record<string, unknown>> = [];
+  return Effect.gen(function* () {
+    const store = yield* ForkInboxStore;
+    const card = yield* store.post({
+      post: {
+        kind: "decision",
+        title: "AWS sign-in: prod admin",
+        options: [{ id: "start", label: "Start sign-in", style: "primary", keepOpen: true }],
+      },
+      sourceThreadId: worker,
+      answerToThreadId: worker,
+    });
+    const first = yield* answerLocal({ id: card.id, action: "answer", optionId: "start" });
+    expect(first.status).toBe("open");
+    expect(first.lastTap?.optionId).toBe("start");
+    expect(first.lastTap?.count).toBe(1);
+    const second = yield* answerLocal({ id: card.id, action: "answer", optionId: "start" });
+    expect(second.lastTap?.count).toBe(2);
+    expect(sends).toEqual([]);
+
+    const swapped = yield* store.update({
+      id: card.id,
+      options: [],
+      login: { url: "https://device.sso.example/", code: "ABCD-EFGH" },
+    });
+    expect(swapped.options).toEqual([]);
+    expect(swapped.lastTap?.count).toBe(2);
+  }).pipe(Effect.provide(Layer.merge(freshStore(), threadsLayer(sends, { value: false }))));
+});

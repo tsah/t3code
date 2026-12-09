@@ -66,11 +66,13 @@ const readBody = (value: Option.Option<string>) =>
         )
       : Effect.succeed(value.value);
 
-/** `id:label[:primary|danger][:comment]` */
+/** `id:label[:primary|danger][:comment][:keep-open]` */
 const parseOption = (raw: string) => {
   const [id, label, ...rest] = raw.split(":");
   if (!id?.trim() || !label?.trim()) {
-    return Effect.fail(usage(`--option '${raw}' is not id:label[:primary|danger][:comment].`));
+    return Effect.fail(
+      usage(`--option '${raw}' is not id:label[:primary|danger][:comment][:keep-open].`),
+    );
   }
   const style = rest.find((part) => part === "primary" || part === "danger" || part === "default");
   return Effect.succeed({
@@ -78,6 +80,7 @@ const parseOption = (raw: string) => {
     label: label.trim(),
     ...(style === undefined ? {} : { style }),
     ...(rest.includes("comment") ? { requiresComment: true } : {}),
+    ...(rest.includes("keep-open") ? { keepOpen: true } : {}),
   });
 };
 
@@ -255,18 +258,36 @@ const waitCommand = Command.make("wait", {
     ),
     Flag.optional,
   ),
+  untilTap: Flag.Boolean("until-tap").pipe(
+    Flag.withDescription(
+      "Also return when the user taps a keep-open option: prints its id (exit 0). Taps from before the wait do not count.",
+    ),
+  ),
+  afterTap: Flag.Int("after-tap").pipe(
+    Flag.withDescription(
+      "With --until-tap: return once lastTap.count is above this, instead of the count when the wait started.",
+    ),
+    Flag.optional,
+  ),
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Wait until the card closes. Exit 0: answered or resolved (prints the answer). 3: skipped or dismissed. 4: expired or superseded. 5: --timeout passed.",
+    "Wait until the card closes (or, with --until-tap, is tapped). Exit 0: answered or resolved (prints the answer), or tapped (prints the option id). 3: skipped or dismissed. 4: expired or superseded. 5: --timeout passed.",
   ),
   Command.withHandler((flags) =>
     withThreadTools({ ...flags, clientLabel: "t3 inbox cli" }, (tools) =>
       Effect.gen(function* () {
         const startMs = yield* Clock.currentTimeMillis;
         const deadline = Option.map(flags.timeout, (seconds) => startMs + seconds * 1000);
+        let tapsBefore = Option.getOrUndefined(flags.afterTap);
         while (true) {
           const { item } = yield* tools.call("t3_inbox_get", { id: flags.id }, ItemResult);
+          const tap = item.lastTap;
+          tapsBefore ??= tap?.count ?? 0;
+          if (flags.untilTap && item.status === "open" && tap !== null && tap.count > tapsBefore) {
+            if (flags.json) return yield* printJson(item);
+            return yield* Console.log(tap.optionId);
+          }
           if (item.status !== "open") {
             const code = WAIT_EXIT_CODES[item.status] ?? 4;
             if (code === 0) return yield* printItem(item, flags.json);
@@ -326,6 +347,16 @@ const updateCommand = Command.make("update", {
   body: optionalString("body", "New Markdown body, or - for stdin."),
   loginUrl: optionalString("login-url", "New approval page."),
   loginCode: optionalString("login-code", "New code."),
+  clearLogin: Flag.Boolean("clear-login").pipe(
+    Flag.withDescription("Remove the approval page and code."),
+  ),
+  option: Flag.String("option").pipe(
+    Flag.withDescription(
+      "Replace the buttons: id:label[:primary|danger][:comment][:keep-open]. Repeat for more.",
+    ),
+    Flag.atLeast(0),
+  ),
+  noOptions: Flag.Boolean("no-options").pipe(Flag.withDescription("Remove all buttons.")),
   expiresIn: Flag.Int("expires-in").pipe(
     Flag.withDescription("Seconds from now until it expires."),
     Flag.optional,
@@ -337,6 +368,17 @@ const updateCommand = Command.make("update", {
     Effect.gen(function* () {
       const body = yield* readBody(flags.body);
       const nowMs = yield* Clock.currentTimeMillis;
+      if (flags.clearLogin && (Option.isSome(flags.loginUrl) || Option.isSome(flags.loginCode))) {
+        return yield* usage("--clear-login cannot go with --login-url or --login-code.");
+      }
+      if (flags.noOptions && flags.option.length > 0) {
+        return yield* usage("--no-options cannot go with --option.");
+      }
+      const options = flags.noOptions
+        ? []
+        : flags.option.length > 0
+          ? yield* Effect.forEach(flags.option, parseOption)
+          : undefined;
       yield* withThreadTools({ ...flags, clientLabel: "t3 inbox cli" }, (tools) =>
         Effect.gen(function* () {
           // A new code alone keeps the card's approval page.
@@ -352,6 +394,8 @@ const updateCommand = Command.make("update", {
             ...Option.match(flags.title, { onNone: () => ({}), onSome: (title) => ({ title }) }),
             ...(body === undefined ? {} : { body }),
             ...(login === undefined ? {} : { login }),
+            ...(flags.clearLogin ? { login: null } : {}),
+            ...(options === undefined ? {} : { options }),
             ...(Option.isNone(flags.expiresIn)
               ? {}
               : { expiresAt: expiryFrom(flags.expiresIn, nowMs) }),
