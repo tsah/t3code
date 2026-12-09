@@ -6,7 +6,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
-import { answerLocal } from "./ForkInbox.ts";
+import { answerLocal, closeCardsOfDoneThreads } from "./ForkInbox.ts";
 import { ForkInboxStore, layer as storeLayer } from "./ForkInboxStore.ts";
 
 const worker = ThreadId.make("thread:worker");
@@ -220,3 +220,49 @@ it.effect("a failed send opens the card again; a dismissal sends nothing", () =>
     expect(sends).toHaveLength(0);
   }).pipe(Effect.provide(Layer.merge(freshStore(), threadsLayer(sends, failSend))));
 });
+
+it.effect(
+  "settling, archiving or deleting a card's thread dismisses the card, sending nothing",
+  () => {
+    const settled = ThreadId.make("thread:settled");
+    const archived = ThreadId.make("thread:archived");
+    const active = ThreadId.make("thread:active");
+    const shells: Record<string, unknown> = {
+      [settled]: { settledOverride: "settled", archivedAt: null, deletedAt: null },
+      [archived]: { settledOverride: null, archivedAt: "2026-12-09T10:00:00Z", deletedAt: null },
+      [active]: { settledOverride: "active", archivedAt: null, deletedAt: null },
+    };
+    const threads = Layer.succeed(ThreadManagementService.ThreadManagementService, {
+      getThreadShell: (threadId: ThreadId) => Effect.succeed(shells[threadId] ?? null),
+    } as unknown as ThreadManagementService.ThreadManagementService["Service"]);
+    return Effect.gen(function* () {
+      const store = yield* ForkInboxStore;
+      const post = (key: string, source: ThreadId | null, answerTo: ThreadId | null) =>
+        store.post({
+          post: { ...decision, dedupeKey: key },
+          sourceThreadId: source,
+          answerToThreadId: answerTo,
+        });
+      const onSettled = yield* post("a", active, settled);
+      const onArchived = yield* post("b", archived, null);
+      const onActive = yield* post("c", active, active);
+      const fromScript = yield* post("d", null, null);
+      const aboutWorker = yield* store.post({
+        post: { ...decision, dedupeKey: "e", aboutThreads: [settled] },
+        sourceThreadId: active,
+        answerToThreadId: active,
+      });
+      yield* closeCardsOfDoneThreads(store);
+      const status = (id: string) => store.get(id).pipe(Effect.map((item) => item?.status));
+      expect(yield* status(onSettled.id)).toBe("dismissed");
+      expect(yield* status(onArchived.id)).toBe("dismissed");
+      expect(yield* status(onActive.id)).toBe("open");
+      expect(yield* status(fromScript.id)).toBe("open");
+      expect(yield* status(aboutWorker.id)).toBe("dismissed");
+      expect((yield* store.get(onSettled.id))?.resolution).toMatchObject({
+        by: "user",
+        delivery: "none",
+      });
+    }).pipe(Effect.provide(Layer.merge(freshStore(), threads)));
+  },
+);

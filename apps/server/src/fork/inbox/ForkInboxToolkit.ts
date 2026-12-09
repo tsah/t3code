@@ -68,6 +68,10 @@ const InboxPostTool = Tool.make("t3_inbox_post", {
     holdsUp: Schema.optional(Schema.Array(Schema.String)).annotate({
       description: "What waits on this card; more sorts it earlier.",
     }),
+    aboutThreads: Schema.optional(Schema.Array(ThreadId)).annotate({
+      description:
+        "Threads on this environment the card is about (e.g. the worker you post for). When the user settles, archives or deletes any of them, or the poster or answer thread, the card closes.",
+    }),
     expiresAt: Schema.optional(Schema.String).annotate({ description: "ISO date-time." }),
     postedFrom: Schema.optional(ThreadId).annotate({
       description: "For scripts outside a thread: the thread they run for. Ignored from a thread.",

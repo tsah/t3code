@@ -30,6 +30,7 @@ const item = (id: string, overrides: Partial<ForkInboxItem> = {}): ForkInboxItem
   dedupeKey: null,
   supersedes: null,
   holdsUp: [],
+  aboutThreadIds: [],
   expiresAt: null,
   createdAt: "2026-12-08T10:00:00.000Z",
   updatedAt: "2026-12-08T10:00:00.000Z",
@@ -100,14 +101,20 @@ describe("answers", () => {
 });
 
 describe("keyAction", () => {
-  it("maps the review keys and ignores modified ones", () => {
-    expect(keyAction({ key: "j", modifier: false })).toEqual({ type: "move", step: 1 });
-    expect(keyAction({ key: "ArrowUp", modifier: false })).toEqual({ type: "move", step: -1 });
+  it("scrolls with j/k, moves between cards with h/l, and ignores modified keys", () => {
+    expect(keyAction({ key: "j", modifier: false })).toEqual({ type: "scroll", step: 1 });
+    expect(keyAction({ key: "ArrowUp", modifier: false })).toEqual({ type: "scroll", step: -1 });
+    expect(keyAction({ key: " ", modifier: false, shift: true })).toEqual({
+      type: "scrollPage",
+      step: -1,
+    });
+    expect(keyAction({ key: "l", modifier: false })).toEqual({ type: "move", step: 1 });
+    expect(keyAction({ key: "ArrowLeft", modifier: false })).toEqual({ type: "move", step: -1 });
     expect(keyAction({ key: "3", modifier: false })).toEqual({ type: "pick", index: 2 });
     expect(keyAction({ key: "0", modifier: false })).toBeNull();
     expect(keyAction({ key: "Enter", modifier: false })).toEqual({ type: "send" });
     expect(keyAction({ key: "s", modifier: false })).toEqual({ type: "skip" });
-    expect(keyAction({ key: "l", modifier: false })).toEqual({ type: "openLogin" });
+    expect(keyAction({ key: "g", modifier: false })).toEqual({ type: "openLogin" });
     expect(keyAction({ key: "j", modifier: true })).toBeNull();
   });
 });

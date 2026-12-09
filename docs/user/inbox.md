@@ -4,20 +4,25 @@ One page that lists everything agents and scripts are waiting on you for: decisi
 
 - Each machine keeps its own cards. The machine serving the page also shows the cards of every linked machine running the fork.
 - Answering a card sends `[T3 Inbox] <title>: <option>` (plus your comment) to the card's thread as **your** message, not an agent's.
+- Settling, archiving or deleting a thread dismisses its open cards: cards it posted, cards whose answer goes to it, and cards that name it with `--about-thread`. Nothing is sent to the thread.
 - Questions an agent asked inside a thread (AskUserQuestion) show as read-only rows under "Questions waiting in threads".
 
 ## Keys
 
-| Key            | Does                                   |
-| -------------- | -------------------------------------- |
-| `j` / `k`, ↑/↓ | Next / previous card                   |
-| `1`–`9`        | Pick an option                         |
-| `c`            | Write a comment (`⌘/Ctrl+Enter` sends) |
-| `Enter`        | Send the picked option                 |
-| `s`            | Skip (the thread is told you skipped)  |
-| `d`            | Dismiss (nothing is sent)              |
-| `o`            | Open the card's thread                 |
-| `l`            | Open a login card's approval page      |
+| Key                 | Does                                   |
+| ------------------- | -------------------------------------- |
+| `j` / `k`, ↓/↑      | Scroll the card                        |
+| Space / Shift+Space | Scroll the card a page                 |
+| `h` / `l`, ←/→      | Previous / next card                   |
+| `1`–`9`             | Pick an option                         |
+| `c`                 | Write a comment (`⌘/Ctrl+Enter` sends) |
+| `Enter`             | Send the picked option                 |
+| `s`                 | Skip (the thread is told you skipped)  |
+| `d`                 | Dismiss (nothing is sent)              |
+| `o`                 | Open the card's thread                 |
+| `g`                 | Open a login card's approval page      |
+
+The card list and the card scroll separately.
 
 ## Phone notifications
 
@@ -51,6 +56,7 @@ Every command takes `--base-dir` like other `t3` commands and talks to the runni
 - `--dedupe-key <key>`: an open card with the same key is updated instead of a new one posted (same id back).
 - `--supersedes <card id>`: closes that card as superseded.
 - `--holds-up <thing>` (repeatable): what waits on this card. Cards holding up more sort first.
+- `--about-thread <thread id>` (repeatable): a thread the card is about, such as the worker a manager posts for. Settling it closes the card.
 - `--expires-in <seconds>`: the card expires by itself.
 
 `wait` exit codes:

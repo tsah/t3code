@@ -269,7 +269,7 @@ function CardDetail({
           >
             <ExternalLinkIcon />
             <T>Open the approval page</T>
-            <Kbd>l</Kbd>
+            <Kbd>g</Kbd>
           </Button>
         </section>
       ) : null}
@@ -560,6 +560,7 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map());
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [showClosed, setShowClosed] = useState(false);
+  const cardPaneRef = useRef<HTMLElement | null>(null);
   const commentRef = useRef<HTMLTextAreaElement | null>(null);
   const pageRef = useRef<HTMLDivElement | null>(null);
 
@@ -635,8 +636,17 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
     const action = keyAction({
       key: event.key,
       modifier: event.metaKey || event.ctrlKey || event.altKey,
+      shift: event.shiftKey,
     });
     if (action === null) return;
+    if (action.type === "scroll" || action.type === "scrollPage") {
+      const pane = cardPaneRef.current;
+      if (pane === null) return;
+      event.preventDefault();
+      const distance = action.type === "scroll" ? 80 : pane.clientHeight * 0.85;
+      pane.scrollBy({ top: action.step * distance, behavior: "smooth" });
+      return;
+    }
     if (action.type === "move") {
       event.preventDefault();
       setFocusKey(stepFrom(navigable, focusKey, action.step));
@@ -720,7 +730,10 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
           onKeyDown={onKeyDown}
           className="flex min-h-0 flex-1 flex-col overflow-y-auto outline-none md:flex-row-reverse md:overflow-hidden"
         >
-          <main className="scrollbar-gutter-both min-w-0 flex-1 px-4 py-6 md:overflow-y-auto md:px-8">
+          <main
+            ref={cardPaneRef}
+            className="scrollbar-gutter-both min-w-0 flex-1 px-4 py-6 md:overflow-y-auto md:px-8"
+          >
             <div className="mx-auto flex min-h-full w-full max-w-(--chat-content-max-width) flex-col justify-center gap-3">
               {focused === null ? (
                 <div className="flex flex-col items-center gap-2 py-16 text-center text-muted-foreground">
@@ -763,8 +776,8 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
               )}
               <p className="hidden text-center text-muted-foreground text-xs md:block">
                 <T>
-                  j/k move · 1–9 pick · c comment · Enter send · s skip · d dismiss · o open thread
-                  · l open login page
+                  j/k scroll · h/l previous/next card · 1–9 pick · c comment · Enter send · s skip ·
+                  d dismiss · o open thread · g open login page
                 </T>
               </p>
             </div>

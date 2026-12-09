@@ -26,7 +26,13 @@ import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "../../peer/PeerLinks.ts";
 import { ForkInboxStore } from "./ForkInboxStore.ts";
-import { answerMessageText, compareEntries, isoAt } from "./inboxLogic.ts";
+import {
+  answerMessageText,
+  cardThreads,
+  compareEntries,
+  isoAt,
+  isThreadDone,
+} from "./inboxLogic.ts";
 
 const PEER_TIMEOUT_MS = 5_000;
 
@@ -263,4 +269,41 @@ export const answerForRpc = Effect.fn("ForkInbox.answerForRpc")(function* (
     "unreachable",
     `The machine holding this card refused (${response.status}).`,
   );
+});
+
+/**
+ * Dismisses this machine's open cards whose thread the user is done with (settled, archived or
+ * deleted), so settling a thread clears its cards from the Inbox. Nothing is sent to the thread.
+ */
+export const closeCardsOfDoneThreads = Effect.fn("ForkInbox.closeCardsOfDoneThreads")(function* (
+  store: ForkInboxStore["Service"],
+) {
+  const threads = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
+  if (threads._tag === "None") return;
+  const open = (yield* store.list).filter((item) => item.status === "open");
+  for (const item of open) {
+    const ids = cardThreads(item);
+    if (ids.length === 0) continue;
+    const shells = yield* Effect.forEach(ids, (id) =>
+      threads.value.getThreadShell(id).pipe(Effect.orElseSucceed(() => undefined)),
+    );
+    // A lookup that failed is unknown, not gone: keep the card.
+    if (shells.some((shell) => shell === undefined)) continue;
+    if (!shells.some((shell) => isThreadDone(shell ?? null))) continue;
+    const resolvedAt = isoAt(yield* Clock.currentTimeMillis);
+    yield* store
+      .close({
+        id: item.id,
+        status: "dismissed",
+        resolution: {
+          optionId: null,
+          optionLabel: null,
+          comment: "Thread settled",
+          by: "user",
+          resolvedAt,
+          delivery: "none",
+        },
+      })
+      .pipe(Effect.ignore);
+  }
 });

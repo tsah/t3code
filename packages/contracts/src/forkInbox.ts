@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 
@@ -87,6 +88,8 @@ export const ForkInboxItem = Schema.Struct({
   supersedes: Schema.NullOr(Schema.String),
   /** What waits on this card, most important first. More waiting sorts it earlier. */
   holdsUp: Schema.Array(Schema.String),
+  /** Other threads the card is about (such as the worker a manager posts for). */
+  aboutThreadIds: Schema.Array(ThreadId).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   expiresAt: Schema.NullOr(IsoDateTime),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
@@ -126,6 +129,8 @@ export const ForkInboxPostInput = Schema.Struct({
   /** A card id this one replaces; that card closes as `superseded`. */
   supersedes: Schema.optional(TrimmedNonEmptyString),
   holdsUp: Schema.optional(Schema.Array(Schema.String)),
+  /** Threads the card is about besides the poster and answer thread. */
+  aboutThreads: Schema.optional(Schema.Array(ThreadId)),
   expiresAt: Schema.optional(IsoDateTime),
 });
 export type ForkInboxPostInput = typeof ForkInboxPostInput.Type;

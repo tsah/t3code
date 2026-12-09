@@ -10,7 +10,7 @@ import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
-import { listEntries } from "./ForkInbox.ts";
+import { closeCardsOfDoneThreads, listEntries } from "./ForkInbox.ts";
 import { ForkInboxStore } from "./ForkInboxStore.ts";
 import { inQuietHours, localMinutesOfDay, NOTIFYING_KINDS } from "./inboxLogic.ts";
 import { createVapidJwk, sendPush, vapidKeysFrom } from "./webPush.ts";
@@ -66,6 +66,7 @@ export const pushMessage = (
 };
 
 const tick = Effect.fn("ForkInboxNotifier.tick")(function* (store: ForkInboxStore["Service"]) {
+  yield* closeCardsOfDoneThreads(store);
   const { entries } = yield* listEntries;
   const open = entries.filter(
     (entry) => entry.item.status === "open" && NOTIFYING_KINDS.has(entry.item.kind),

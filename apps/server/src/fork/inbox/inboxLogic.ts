@@ -98,6 +98,7 @@ export const cardFromPost = (input: {
     dedupeKey: post.dedupeKey ?? null,
     supersedes: post.supersedes ?? null,
     holdsUp: post.holdsUp ?? [],
+    aboutThreadIds: [...new Set(post.aboutThreads ?? [])],
     expiresAt,
     createdAt: input.now,
     updatedAt: input.now,
@@ -217,3 +218,27 @@ export const localMinutesOfDay = (ms: number): number => {
 };
 
 export const isValidQuietTime = (hhmm: string): boolean => minutesOf(hhmm) !== null;
+
+/** The threads a card belongs to: its poster, its answer thread, and the threads it is about. */
+export const cardThreads = (
+  item: ForkInboxItem,
+): ReadonlyArray<NonNullable<ForkInboxItem["sourceThreadId"]>> => [
+  ...new Set(
+    [item.sourceThreadId, item.answerToThreadId, ...item.aboutThreadIds].filter(
+      (id) => id !== null,
+    ),
+  ),
+];
+
+/** A thread the user is done with: settled by hand, archived, deleted, or no longer here. */
+export const isThreadDone = (
+  shell: {
+    readonly settledOverride: "settled" | "active" | null;
+    readonly archivedAt: unknown;
+    readonly deletedAt: unknown;
+  } | null,
+): boolean =>
+  shell === null ||
+  shell.settledOverride === "settled" ||
+  shell.archivedAt !== null ||
+  shell.deletedAt !== null;

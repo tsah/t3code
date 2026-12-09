@@ -151,6 +151,12 @@ const postCommand = Command.make("post", {
     Flag.withDescription("What waits on this card. Repeat for more."),
     Flag.atLeast(0),
   ),
+  aboutThread: Flag.String("about-thread").pipe(
+    Flag.withDescription(
+      "A thread this card is about (e.g. the worker you post for). Settling, archiving or deleting it closes the card. Repeat for more.",
+    ),
+    Flag.atLeast(0),
+  ),
   expiresIn: Flag.Int("expires-in").pipe(
     Flag.withDescription("Seconds until the card expires by itself."),
     Flag.optional,
@@ -191,6 +197,7 @@ const postCommand = Command.make("post", {
           onSome: (id) => ({ supersedes: id }),
         }),
         ...(flags.holdsUp.length === 0 ? {} : { holdsUp: flags.holdsUp }),
+        ...(flags.aboutThread.length === 0 ? {} : { aboutThreads: flags.aboutThread }),
         ...(Option.isNone(flags.expiresIn)
           ? {}
           : { expiresAt: expiryFrom(flags.expiresIn, nowMs) }),

@@ -64,6 +64,8 @@ export function answerBlocker(
 
 export type InboxKeyAction =
   | { readonly type: "move"; readonly step: number }
+  | { readonly type: "scroll"; readonly step: number }
+  | { readonly type: "scrollPage"; readonly step: number }
   | { readonly type: "pick"; readonly index: number }
   | { readonly type: "comment" }
   | { readonly type: "send" }
@@ -72,18 +74,30 @@ export type InboxKeyAction =
   | { readonly type: "openThread" }
   | { readonly type: "openLogin" };
 
-/** What a key does on the page, outside the comment box. */
+/**
+ * What a key does on the page, outside the comment box: j/k scroll the card, h/l move between
+ * cards, the rest act on the card.
+ */
 export function keyAction(input: {
   readonly key: string;
   readonly modifier: boolean;
+  readonly shift?: boolean;
 }): InboxKeyAction | null {
   if (input.modifier) return null;
   switch (input.key) {
     case "j":
     case "ArrowDown":
-      return { type: "move", step: 1 };
+      return { type: "scroll", step: 1 };
     case "k":
     case "ArrowUp":
+      return { type: "scroll", step: -1 };
+    case " ":
+      return { type: "scrollPage", step: input.shift === true ? -1 : 1 };
+    case "l":
+    case "ArrowRight":
+      return { type: "move", step: 1 };
+    case "h":
+    case "ArrowLeft":
       return { type: "move", step: -1 };
     case "c":
       return { type: "comment" };
@@ -95,7 +109,7 @@ export function keyAction(input: {
       return { type: "dismiss" };
     case "o":
       return { type: "openThread" };
-    case "l":
+    case "g":
       return { type: "openLogin" };
   }
   if (/^[1-9]$/.test(input.key)) return { type: "pick", index: Number(input.key) - 1 };
