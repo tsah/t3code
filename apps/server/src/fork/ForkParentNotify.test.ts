@@ -33,7 +33,6 @@ const shell = (id: ThreadId, overrides: Record<string, unknown> = {}) => ({
   pendingRuntimeRequest: null,
   runningSubagentCount: 0,
   pendingBackgroundTasks: [],
-  latestVisibleMessage: { role: "assistant", text: "PR opened: #42" },
   ...overrides,
 });
 
@@ -65,6 +64,32 @@ const setup = (childShell: Record<string, unknown>) => {
             ? { ...shell(threadId), ...childShell }
             : null,
       ),
+    getTimelinePage: (threadId: ThreadId) =>
+      Effect.succeed({
+        items: [
+          {
+            position: 1,
+            sourceThreadId: threadId,
+            item: { type: "assistant_message", messageId: "message:old" },
+          },
+          {
+            position: 3,
+            sourceThreadId: threadId,
+            item: { type: "assistant_message", messageId: "message:last" },
+          },
+          { position: 2, sourceThreadId: threadId, item: { type: "user_message" } },
+        ],
+        totalItems: 3,
+        hasMore: false,
+        hasEarlier: false,
+      }),
+    getThreadRecords: (_threadId: ThreadId, _fields: unknown, filter: { messageIds: string[] }) =>
+      Effect.succeed({
+        messages: filter.messageIds.map((id) => ({
+          id,
+          text: id === "message:last" ? "PR opened: #42" : "older",
+        })),
+      }),
     sendToThread: (input: Record<string, unknown>) =>
       Effect.sync(() => {
         sends.push(input);

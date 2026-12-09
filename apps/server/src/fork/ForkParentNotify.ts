@@ -82,6 +82,35 @@ const stateOf = (event: MilestoneEvent): string | null => {
   }
 };
 
+/** The child's newest assistant message; the server-side shell leaves `latestVisibleMessage` empty. */
+const lastAssistantText = Effect.fn("ForkParentNotify.lastAssistantText")(
+  function* (
+    threads: ThreadManagementService.ThreadManagementService["Service"],
+    threadId: ThreadId,
+  ) {
+    const page = yield* threads.getTimelinePage(threadId, {
+      beforePosition: Number.POSITIVE_INFINITY,
+      limit: 20,
+      view: "messages",
+    });
+    let newest: { readonly position: number; readonly messageId: MessageId } | null = null;
+    for (const row of page.items) {
+      if (row.sourceThreadId !== threadId || row.item.type !== "assistant_message") continue;
+      if (newest === null || row.position > newest.position) {
+        newest = { position: row.position, messageId: row.item.messageId };
+      }
+    }
+    if (newest === null) return null;
+    const records = yield* threads.getThreadRecords(threadId, ["messages"], {
+      messageIds: [newest.messageId],
+    });
+    return records.messages.find((message) => message.id === newest.messageId)?.text ?? null;
+  },
+  Effect.catchCause((cause) =>
+    Effect.logWarning("fork.parent-notify.last-message-failed", cause).pipe(Effect.as(null)),
+  ),
+);
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`
@@ -133,6 +162,8 @@ const make = Effect.gen(function* () {
       return;
     }
 
+    const lastMessage = yield* lastAssistantText(threads.value, childThreadId);
+
     // Ids come from the milestone, so a repeat replays instead of sending twice.
     const id = `fork-parent-notify:${event.id}`;
     yield* threads.value.sendToThread({
@@ -144,8 +175,7 @@ const make = Effect.gen(function* () {
       text: parentMessageText({
         child,
         state,
-        lastMessage:
-          child.latestVisibleMessage?.role === "assistant" ? child.latestVisibleMessage.text : null,
+        lastMessage,
       }),
       attachments: [],
       mode: "auto",
