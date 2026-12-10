@@ -228,6 +228,8 @@ export const repostOnto = (
   // A snooze is the user's; a new version of the card does not undo it.
   snoozedUntil: existing.snoozedUntil,
   lastTap: existing.lastTap,
+  // A repost naming the card it lands on replaces nothing: the card keeps what it replaced.
+  supersedes: fresh.supersedes === existing.id ? existing.supersedes : fresh.supersedes,
   createdAt: existing.createdAt,
   updatedAt: now,
 });

@@ -15,6 +15,7 @@ import {
   inQuietHours,
   InboxInputError,
   isExpired,
+  repostOnto,
 } from "./inboxLogic.ts";
 
 const at = "2026-12-08T10:00:00.000Z";
@@ -195,6 +196,16 @@ describe("answerMessageText for a thread that did not post the card", () => {
         "(Inbox card ibx_2)",
       ].join("\n"),
     );
+  });
+});
+
+describe("repostOnto", () => {
+  it("does not let a card supersede itself", () => {
+    const existing = card({ supersedes: "ibx_0" });
+    const fresh = card({ id: "ibx_new", supersedes: existing.id, title: "Again" });
+    const merged = repostOnto(existing, fresh, at);
+    expect([merged.id, merged.title, merged.supersedes]).toEqual(["ibx_1", "Again", "ibx_0"]);
+    expect(repostOnto(existing, { ...fresh, supersedes: "ibx_9" }, at).supersedes).toBe("ibx_9");
   });
 });
 
