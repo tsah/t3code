@@ -150,6 +150,54 @@ describe("answerMessageText", () => {
   });
 });
 
+describe("answerMessageText for a thread that did not post the card", () => {
+  it("adds the card's area, task, risk, text, options and links before the card id", () => {
+    const item = {
+      ...cardFromPost({
+        id: "ibx_2",
+        post: {
+          kind: "decision",
+          category: "merge",
+          area: "Run Simulation",
+          task: "Record checks for line-sequential files",
+          risk: { change: "LOW", design: "MEDIUM", designAccepted: false },
+          body: "Adds checks.\n\nTests pass.",
+          options: [
+            { id: "merge", label: "Merge" },
+            { id: "reject", label: "Reject" },
+          ],
+          recommendation: "merge",
+          links: [{ label: "PR", url: "https://example.test/pr/7" }],
+        },
+        sourceThreadId: ThreadId.make("thread:manager"),
+        answerToThreadId: worker,
+        now: at,
+      }),
+    };
+    expect(
+      answerMessageText({ item, action: "answer", option: null, comment: "What is it?" }),
+    ).toBe(
+      [
+        "[T3 Inbox] Run Simulation: Record checks for line-sequential files: comment",
+        "",
+        "What is it?",
+        "",
+        "The card, posted by thread thread:manager for you:",
+        "Area: Run Simulation",
+        "Task: Record checks for line-sequential files",
+        "Risk: change LOW, design MEDIUM, design not accepted yet",
+        "> Adds checks.",
+        ">",
+        "> Tests pass.",
+        "Options: Merge (recommended), Reject",
+        "Link: PR https://example.test/pr/7",
+        "",
+        "(Inbox card ibx_2)",
+      ].join("\n"),
+    );
+  });
+});
+
 describe("inQuietHours", () => {
   const quiet = { enabled: true, start: "22:00", end: "07:30" };
   it("spans midnight, and is off when disabled or malformed", () => {

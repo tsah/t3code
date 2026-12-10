@@ -302,9 +302,47 @@ export const compareEntries = (a: ForkInboxEntry, b: ForkInboxEntry): number => 
   return a.item.createdAt.localeCompare(b.item.createdAt);
 };
 
+/** Card text longer than this is cut; the full card is one `t3_inbox_get` away. */
+const CONTEXT_BODY_MAX = 3000;
+
+/**
+ * What the card said, for a thread that gets the answer but did not post the card (a worker a
+ * manager posted for): without it the thread sees only the title and the user's words.
+ */
+const cardContext = (item: ForkInboxItem): ReadonlyArray<string> => {
+  const poster = item.sourceThreadId === null ? "a script" : `thread ${item.sourceThreadId}`;
+  const lines = [`The card, posted by ${poster} for you:`];
+  if (item.area !== null) lines.push(`Area: ${item.area}`);
+  if (item.task !== null) lines.push(`Task: ${item.task}`);
+  if (item.risk !== null) {
+    lines.push(
+      `Risk: change ${item.risk.change}, design ${item.risk.design}, design ${item.risk.designAccepted ? "accepted" : "not accepted yet"}`,
+    );
+  }
+  const body = item.body.trim();
+  if (body !== "") {
+    const cut = body.length > CONTEXT_BODY_MAX;
+    const shown = cut ? `${body.slice(0, CONTEXT_BODY_MAX).trimEnd()} …` : body;
+    lines.push(...shown.split("\n").map((line) => (line === "" ? ">" : `> ${line}`)));
+    if (cut) lines.push(`(Card text cut; t3_inbox_get ${item.id} has all of it.)`);
+  }
+  if (item.options.length > 0) {
+    lines.push(
+      `Options: ${item.options
+        .map((option) =>
+          option.id === item.recommendation ? `${option.label} (recommended)` : option.label,
+        )
+        .join(", ")}`,
+    );
+  }
+  for (const link of item.links) lines.push(`Link: ${link.label} ${link.url}`);
+  return lines;
+};
+
 /**
  * The user's answer as the message the answering thread receives. The first line is what
- * agents and the automerge skill match: `[T3 Inbox] <title>: <option label>`.
+ * agents and the automerge skill match: `[T3 Inbox] <title>: <option label>`. A thread that did
+ * not post the card also gets what the card said.
  */
 export const answerMessageText = (input: {
   readonly item: ForkInboxItem;
@@ -316,6 +354,9 @@ export const answerMessageText = (input: {
     input.action === "skip" ? "skipped" : input.option !== null ? input.option.label : "comment";
   const lines = [`[T3 Inbox] ${input.item.title}: ${what}`];
   if (input.comment !== null && input.comment.trim() !== "") lines.push("", input.comment.trim());
+  if (input.item.answerToThreadId !== input.item.sourceThreadId) {
+    lines.push("", ...cardContext(input.item));
+  }
   const option = input.option === null ? "" : ` · option: ${input.option.id}`;
   lines.push("", `(Inbox card ${input.item.id}${option})`);
   return lines.join("\n");

@@ -3,7 +3,7 @@
 One page that lists everything agents and scripts are waiting on you for: decisions, questions, sign-ins and notes. Open it with `mod+i` (`inbox.open`; press it again to go back), the **Inbox** button in the sidebar, or `/inbox`.
 
 - Each machine keeps its own cards. The machine serving the page also shows the cards of every linked machine running the fork.
-- Answering a card sends `[T3 Inbox] <title>: <option>` (plus your comment) to the card's thread as **your** message, not an agent's.
+- Answering a card sends `[T3 Inbox] <title>: <option>` (plus your comment) to the card's thread as **your** message, not an agent's. When that thread did not post the card itself (a manager posted it for a worker), the message also carries what the card said: area, task, risk, its text, options and links.
 - Settling, archiving or deleting a thread dismisses its open cards: cards it posted, cards whose answer goes to it, and cards that name it with `--about-thread`. Nothing is sent to the thread. Only threads on the card's own machine count; a thread from another machine never dismisses a card.
 - Open cards are listed by category: login, merge, alert, design call, decision, info. Within one, cards that hold up more come first, then the oldest.
 - Questions an agent asked inside a thread (AskUserQuestion) show as read-only rows under "Questions waiting in threads".

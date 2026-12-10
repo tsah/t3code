@@ -48,7 +48,7 @@ const OptionParam = Schema.Struct({
 const InboxPostTool = Tool.make("t3_inbox_post", {
   ...shared,
   description:
-    "Post a card to the user's Inbox for something only the user can decide or do. kind: decision (pick an option), question, login (sign-in link and code), info (FYI). category sets its place and push: login, merge, alert push at once; design, decision push in a batch at most every 30 min; info never (default from kind). The user's pick comes back to `answerTo` (default: this thread) as the user's own message: `[T3 Inbox] <title>: <option label>`, their comment, then `(Inbox card <id> · option: <id>)`. An open card with the same `dedupeKey` is updated instead. Returns the card; check it later with t3_inbox_get.",
+    "Post a card to the user's Inbox for something only the user can decide or do. kind: decision (pick an option), question, login (sign-in link and code), info (FYI). category sets its place and push: login, merge, alert push at once; design, decision push in a batch at most every 30 min; info never (default from kind). The user's pick comes back to `answerTo` (default: this thread) as the user's own message: `[T3 Inbox] <title>: <option label>`, their comment, the card's content when `answerTo` did not post it, then `(Inbox card <id> · option: <id>)`. An open card with the same `dedupeKey` is updated instead. Returns the card; check it later with t3_inbox_get.",
   parameters: Schema.Struct({
     kind: ForkInboxPostInput.fields.kind,
     category: ForkInboxPostInput.fields.category,
