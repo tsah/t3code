@@ -10,7 +10,7 @@ One page that lists everything agents and scripts are waiting on you for: decisi
 
 ## Where the reply comes
 
-A comment asks the agent something, so you choose where it answers. **Reply in the thread** (`Enter`, or `⌘/Ctrl+Enter` in the comment box) opens the thread and tells the agent you will read its answer there and it should post no new card. **Reply on a card** (`Shift+Enter`) keeps you in the Inbox and tells the agent to answer on a new card with the same `dedupeKey`. The message says which, and the card's `resolution.replyIn` records it (`thread`, `card`, or null for an answer without a comment), as `t3 inbox get --json` and `t3 inbox list --json` show. A card with no answer thread always replies on a card.
+A comment asks the agent something, so you choose where it answers. **Reply in the thread** (`Enter`, or `⌘/Ctrl+Enter` in the comment box) opens the thread and tells the agent you will read its answer there and it should post no new card. **Reply on a card** (`Shift+Enter`) keeps you in the Inbox and tells the agent you are not following the thread: it should do what the comment asks, then post the result on a new card with the same `dedupeKey`. The message says which, and the card's `resolution.replyIn` records it (`thread`, `card`, or null for an answer without a comment), as `t3 inbox get --json` and `t3 inbox list --json` show. A card with no answer thread always replies on a card.
 
 ## Merge and design cards
 
