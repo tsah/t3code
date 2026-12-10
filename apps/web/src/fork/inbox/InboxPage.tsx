@@ -129,6 +129,28 @@ function useCategoryLabel() {
   };
 }
 
+const RISK_VARIANT = { LOW: "success", MEDIUM: "warning", HIGH: "error" } as const;
+
+/** A merge or design card's risk, as a row of chips under its title. */
+function RiskChips({ risk }: { risk: NonNullable<ForkInboxItem["risk"]> }) {
+  const gt = useGT();
+  const level = (value: keyof typeof RISK_VARIANT) =>
+    value === "LOW" ? gt`low` : value === "MEDIUM" ? gt`medium` : gt`high`;
+  return (
+    <div className="flex flex-wrap gap-1.5 text-xs">
+      <Badge
+        variant={RISK_VARIANT[risk.change]}
+      >{gt`Change risk: ${{ level: level(risk.change) }}`}</Badge>
+      <Badge
+        variant={RISK_VARIANT[risk.design]}
+      >{gt`Design risk: ${{ level: level(risk.design) }}`}</Badge>
+      <Badge variant={risk.designAccepted ? "success" : "warning"}>
+        {risk.designAccepted ? gt`Design accepted` : gt`Design not accepted yet`}
+      </Badge>
+    </div>
+  );
+}
+
 function useStatusLabel() {
   const gt = useGT();
   return (status: ForkInboxItem["status"]) => {
@@ -302,6 +324,7 @@ function CardDetail({
           {open ? null : <Badge variant="secondary">{statusLabel(item.status)}</Badge>}
         </div>
         <h2 className="font-semibold text-lg leading-snug">{item.title}</h2>
+        {item.risk === null ? null : <RiskChips risk={item.risk} />}
         {item.holdsUp.length > 0 ? (
           <div className="flex flex-wrap gap-1 text-xs">
             <span className="text-muted-foreground">

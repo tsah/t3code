@@ -184,3 +184,79 @@ describe("pushMessage", () => {
     expect(pushMessage(many, many).body).toBe("c0 · c1 · c2 and 2 more");
   });
 });
+
+describe("merge and design cards", () => {
+  const risk = { change: "LOW", design: "MEDIUM", designAccepted: true } as const;
+  const post = (extra: object) =>
+    cardFromPost({
+      id: "ibx_m",
+      post: { kind: "decision", category: "merge", ...extra },
+      sourceThreadId: worker,
+      answerToThreadId: worker,
+      now: at,
+    });
+
+  it("builds the title from area and task and keeps the risk", () => {
+    const item = post({ area: "Admin LLM error logs", task: "Show the failing prompt", risk });
+    expect(item.title).toBe("Admin LLM error logs: Show the failing prompt");
+    expect([item.area, item.task, item.risk]).toEqual([
+      "Admin LLM error logs",
+      "Show the failing prompt",
+      risk,
+    ]);
+  });
+
+  it("refuses a free title, a missing area or task, a merge without risk, and bare numbers", () => {
+    const refused = (extra: object) => expect(() => post(extra)).toThrow(InboxInputError);
+    refused({ title: "Merge it?", area: "Logs", task: "Fix", risk });
+    refused({ area: "Logs", risk });
+    refused({ area: "Logs", task: "Fix" });
+    refused({ area: "Logs", task: "Fix #5917", risk });
+    refused({ area: "Logs", task: "Land PR 5917", risk });
+    refused({ area: "TWE-1234 cleanup", task: "Fix", risk });
+    // Standards are not tickets, and a design card needs no risk.
+    expect(post({ area: "Hashing", task: "Move to SHA-256", risk }).title).toBe(
+      "Hashing: Move to SHA-256",
+    );
+    expect(
+      cardFromPost({
+        id: "ibx_d",
+        post: { kind: "decision", category: "design", area: "Inbox", task: "Card layout" },
+        sourceThreadId: worker,
+        answerToThreadId: worker,
+        now: at,
+      }).risk,
+    ).toBeNull();
+  });
+
+  it("keeps other cards on a free title and refuses the structured fields there", () => {
+    expect(card().area).toBeNull();
+    expect(() => post({ category: "alert", title: "kiwi is down", area: "x" })).toThrow(
+      InboxInputError,
+    );
+    expect(() =>
+      cardFromPost({
+        id: "x",
+        post: { kind: "decision" },
+        sourceThreadId: worker,
+        answerToThreadId: worker,
+        now: at,
+      }),
+    ).toThrow(InboxInputError);
+  });
+
+  it("re-titles on update, and leaves an older merge card's title alone", () => {
+    const item = post({ area: "Logs", task: "Fix", risk });
+    expect(applyUpdate(item, { id: item.id, task: "Fix the retry" }, at).title).toBe(
+      "Logs: Fix the retry",
+    );
+    expect(() => applyUpdate(item, { id: item.id, title: "New" }, at)).toThrow(InboxInputError);
+    const older = card({ category: "merge" });
+    expect(applyUpdate(older, { id: older.id, body: "more" }, at).title).toBe("Merge PR 42?");
+    const rewritten = applyUpdate(older, { id: older.id, area: "Logs", task: "Fix", risk }, at);
+    expect([rewritten.title, rewritten.risk]).toEqual(["Logs: Fix", risk]);
+    // Leaving merge drops the structure but keeps the title.
+    const moved = applyUpdate(item, { id: item.id, category: "decision" }, at);
+    expect([moved.title, moved.area, moved.risk]).toEqual(["Logs: Fix", null, null]);
+  });
+});

@@ -8,6 +8,7 @@ import {
   ForkInboxLink,
   ForkInboxLogin,
   ForkInboxPostInput,
+  ForkInboxRisk,
   ForkInboxUpdateInput,
   OrchestratorMcpFailure,
   ThreadId,
@@ -51,7 +52,19 @@ const InboxPostTool = Tool.make("t3_inbox_post", {
   parameters: Schema.Struct({
     kind: ForkInboxPostInput.fields.kind,
     category: ForkInboxPostInput.fields.category,
-    title: TrimmedNonEmptyString,
+    title: Schema.optional(TrimmedNonEmptyString).annotate({
+      description: "Every category but merge and design.",
+    }),
+    area: Schema.optional(TrimmedNonEmptyString).annotate({
+      description:
+        'merge/design (required): the epic or area in plain words, e.g. "Admin LLM error logs". The title becomes "<area>: <task>". No PR or ticket numbers (#12, PR 12, ABC-123); put those in links.',
+    }),
+    task: Schema.optional(TrimmedNonEmptyString).annotate({
+      description: "merge/design (required): the change in plain words.",
+    }),
+    risk: Schema.optional(ForkInboxRisk).annotate({
+      description: "Required for merge, optional for design. Shown under the title.",
+    }),
     body: Schema.optional(Schema.String).annotate({ description: "Markdown." }),
     options: Schema.optional(Schema.Array(OptionParam)).annotate({
       description:

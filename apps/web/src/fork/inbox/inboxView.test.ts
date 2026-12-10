@@ -27,6 +27,9 @@ const item = (id: string, overrides: Partial<ForkInboxItem> = {}): ForkInboxItem
   category: null,
   status: "open",
   title: id,
+  area: null,
+  task: null,
+  risk: null,
   body: "",
   options: [
     { id: "merge", label: "Merge", style: "primary", requiresComment: false, keepOpen: false },

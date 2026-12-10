@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import {
   type ForkInboxCategory,
   FORK_INBOX_CATEGORY_RANK,
+  FORK_INBOX_STRUCTURED_CATEGORIES,
   forkInboxCategoryOf,
   type ForkInboxEntry,
   type ForkInboxItem,
@@ -14,6 +15,7 @@ import {
   type ForkInboxOptionInput,
   type ForkInboxPostInput,
   type ForkInboxQuietHours,
+  type ForkInboxRisk,
   type ForkInboxUpdateInput,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -75,6 +77,94 @@ const checkExpiry = (expiresAt: string | null) => {
   }
 };
 
+/**
+ * A bare PR or ticket number: a hash and digits, "PR" and digits, or a ticket key. The user does
+ * not know these by heart, so merge and design cards keep them in `links`.
+ */
+const PR_REFERENCE = /(^|[^\w&])#\d+\b|\bPR\s*#?\d+\b/i;
+const TICKET_REFERENCE = /\b([A-Z][A-Z0-9]{1,9})-\d{2,}\b/g;
+/** Standards and algorithms that look like ticket keys. */
+const NOT_TICKETS = new Set(["SHA", "ISO", "UTF", "RFC", "AES", "RSA", "HTTP", "TLS", "IPV"]);
+
+const bareReference = (value: string): string | null => {
+  const pr = PR_REFERENCE.exec(value);
+  if (pr !== null) return pr[0].trim();
+  for (const ticket of value.matchAll(TICKET_REFERENCE)) {
+    if (!NOT_TICKETS.has(ticket[1]!)) return ticket[0];
+  }
+  return null;
+};
+
+const checkNoReference = (field: string, value: string) => {
+  const match = bareReference(value);
+  if (match !== null) {
+    throw new InboxInputError({
+      message: `${field} "${value}" names "${match}". Say what it is in plain words and put PR and ticket numbers in links.`,
+    });
+  }
+};
+
+interface Structure {
+  readonly title: string;
+  readonly area: string | null;
+  readonly task: string | null;
+  readonly risk: ForkInboxRisk | null;
+}
+
+/**
+ * The title, area, task and risk a card ends up with. Merge and design cards are built from
+ * `area` and `task` and refuse a free title; a merge card needs `risk`. Other cards keep a free
+ * title and refuse the structured fields. `previous` is the card an update changes: a merge or
+ * design card posted before these fields existed keeps its title until it gets an area and task.
+ */
+const structure = (input: {
+  readonly category: ForkInboxCategory;
+  readonly title: string | undefined;
+  readonly area: string | undefined;
+  readonly task: string | undefined;
+  readonly risk: ForkInboxRisk | null | undefined;
+  readonly previous: Structure | null;
+}): Structure => {
+  const { category, previous } = input;
+  if (!FORK_INBOX_STRUCTURED_CATEGORIES.has(category)) {
+    if (input.area !== undefined || input.task !== undefined || (input.risk ?? null) !== null) {
+      throw new InboxInputError({
+        message: `area, task and risk are for merge and design cards; a ${category} card takes a title.`,
+      });
+    }
+    const title = input.title ?? previous?.title;
+    if (title === undefined) {
+      throw new InboxInputError({ message: `A ${category} card needs a title.` });
+    }
+    return { title, area: null, task: null, risk: null };
+  }
+  if (input.title !== undefined) {
+    throw new InboxInputError({
+      message: `A ${category} card takes area and task instead of a title; its title is "<area>: <task>".`,
+    });
+  }
+  const area = input.area ?? previous?.area ?? null;
+  const task = input.task ?? previous?.task ?? null;
+  const risk = input.risk === undefined ? (previous?.risk ?? null) : input.risk;
+  if (area === null && task === null && previous !== null && input.risk === undefined) {
+    // An older card with a free title, changed in other ways: leave it as it was.
+    return previous;
+  }
+  if (area === null || task === null) {
+    throw new InboxInputError({
+      message: `A ${category} card needs both area (the epic or area, in plain words) and task (the change, in plain words).`,
+    });
+  }
+  checkNoReference("area", area);
+  checkNoReference("task", task);
+  if (category === "merge" && risk === null) {
+    throw new InboxInputError({
+      message: "A merge card needs risk: {change, design: LOW|MEDIUM|HIGH, designAccepted}.",
+    });
+  }
+  return { title: `${area}: ${task}`, area, task, risk };
+};
+
 /** A new card from a post. `answerTo` is already resolved to a thread or null. */
 export const cardFromPost = (input: {
   readonly id: string;
@@ -92,12 +182,21 @@ export const cardFromPost = (input: {
   if (post.kind === "login" && post.login === undefined) {
     throw new InboxInputError({ message: "A login card needs `login` with its url." });
   }
+  const category = post.category ?? null;
+  const shaped = structure({
+    category: forkInboxCategoryOf({ kind: post.kind, category }),
+    title: post.title,
+    area: post.area,
+    task: post.task,
+    risk: post.risk,
+    previous: null,
+  });
   return {
     id: input.id,
     kind: post.kind,
-    category: post.category ?? null,
+    category,
     status: "open",
-    title: post.title,
+    ...shaped,
     body: post.body ?? "",
     options,
     recommendation,
@@ -148,10 +247,29 @@ export const applyUpdate = (
   checkRecommendation(recommendation, options);
   const expiresAt = update.expiresAt === undefined ? item.expiresAt : update.expiresAt;
   checkExpiry(expiresAt);
+  const category = update.category === undefined ? item.category : update.category;
+  const before = forkInboxCategoryOf(item);
+  const after = forkInboxCategoryOf({ kind: item.kind, category });
+  const structuredBefore = FORK_INBOX_STRUCTURED_CATEGORIES.has(before);
+  const shaped = structure({
+    category: after,
+    title: update.title,
+    area: update.area,
+    task: update.task,
+    risk: update.risk,
+    // A card moving into or out of merge and design is shaped afresh, except that a card
+    // leaving them keeps its title.
+    previous:
+      structuredBefore === FORK_INBOX_STRUCTURED_CATEGORIES.has(after)
+        ? item
+        : structuredBefore
+          ? { title: item.title, area: null, task: null, risk: null }
+          : null,
+  });
   return {
     ...item,
-    title: update.title ?? item.title,
-    category: update.category === undefined ? item.category : update.category,
+    ...shaped,
+    category,
     body: update.body ?? item.body,
     options,
     recommendation,

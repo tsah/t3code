@@ -107,6 +107,58 @@ const loginFrom = (url: Option.Option<string>, code: Option.Option<string>) => {
   return Effect.succeed({ url: url.value, code: Option.getOrNull(code) });
 };
 
+const riskLevel = (name: string, description: string) =>
+  Flag.Literals(name, ["LOW", "MEDIUM", "HIGH"]).pipe(
+    Flag.withDescription(description),
+    Flag.optional,
+  );
+
+/** The fields a merge or design card is built from instead of a free title. */
+const structuredFlags = {
+  area: optionalString(
+    "area",
+    "Merge and design cards: the epic or area in plain words. The title becomes '<area>: <task>'. No PR or ticket numbers; use --link.",
+  ),
+  task: optionalString("task", "Merge and design cards: the change in plain words."),
+  riskChange: riskLevel(
+    "risk-change",
+    "Risk of the code change. Merge cards need all three risk flags.",
+  ),
+  riskDesign: riskLevel("risk-design", "Risk that the design is wrong."),
+  designAccepted: Flag.Literals("design-accepted", ["yes", "no"]).pipe(
+    Flag.withDescription("Whether the user already agreed to the design."),
+    Flag.optional,
+  ),
+};
+
+const structuredArgs = (flags: {
+  readonly area: Option.Option<string>;
+  readonly task: Option.Option<string>;
+  readonly riskChange: Option.Option<"LOW" | "MEDIUM" | "HIGH">;
+  readonly riskDesign: Option.Option<"LOW" | "MEDIUM" | "HIGH">;
+  readonly designAccepted: Option.Option<"yes" | "no">;
+}) => {
+  const given = [flags.riskChange, flags.riskDesign, flags.designAccepted].filter(Option.isSome);
+  if (given.length !== 0 && given.length !== 3) {
+    return Effect.fail(usage("--risk-change, --risk-design and --design-accepted go together."));
+  }
+  return Effect.succeed({
+    ...Option.match(flags.area, { onNone: () => ({}), onSome: (area) => ({ area }) }),
+    ...Option.match(flags.task, { onNone: () => ({}), onSome: (task) => ({ task }) }),
+    ...(Option.isSome(flags.riskChange) &&
+    Option.isSome(flags.riskDesign) &&
+    Option.isSome(flags.designAccepted)
+      ? {
+          risk: {
+            change: flags.riskChange.value,
+            design: flags.riskDesign.value,
+            designAccepted: flags.designAccepted.value === "yes",
+          },
+        }
+      : {}),
+  });
+};
+
 const printItem = (item: ForkInboxItem, json: boolean) =>
   json
     ? printJson(item)
@@ -142,7 +194,8 @@ const postCommand = Command.make("post", {
     ),
     Flag.optional,
   ),
-  title: Flag.String("title").pipe(Flag.withDescription("One line.")),
+  title: optionalString("title", "One line. Every category but merge and design."),
+  ...structuredFlags,
   body: optionalString("body", "Markdown body, or - to read it from stdin."),
   option: Flag.String("option").pipe(
     Flag.withDescription(
@@ -188,6 +241,7 @@ const postCommand = Command.make("post", {
       const links = yield* Effect.forEach(flags.link, parseLink);
       const login = yield* loginFrom(flags.loginUrl, flags.loginCode);
       const body = yield* readBody(flags.body);
+      const structured = yield* structuredArgs(flags);
       const nowMs = yield* Clock.currentTimeMillis;
       const thread = callerThread();
       const answerTo = Option.match(flags.answerTo, {
@@ -200,7 +254,8 @@ const postCommand = Command.make("post", {
           onNone: () => ({}),
           onSome: (category) => ({ category }),
         }),
-        title: flags.title,
+        ...Option.match(flags.title, { onNone: () => ({}), onSome: (title) => ({ title }) }),
+        ...structured,
         ...(body === undefined ? {} : { body }),
         ...(options.length === 0 ? {} : { options }),
         ...Option.match(flags.recommend, {
@@ -407,7 +462,8 @@ const closeCommand = (name: "resolve" | "expire") =>
 const updateCommand = Command.make("update", {
   ...projectLocationFlags,
   id: idArgument,
-  title: optionalString("title", "New title."),
+  title: optionalString("title", "New title (not for merge and design cards)."),
+  ...structuredFlags,
   body: optionalString("body", "New Markdown body, or - for stdin."),
   category: Flag.Literals("category", [
     "login",
@@ -443,6 +499,7 @@ const updateCommand = Command.make("update", {
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       const body = yield* readBody(flags.body);
+      const structured = yield* structuredArgs(flags);
       const nowMs = yield* Clock.currentTimeMillis;
       if (flags.clearLogin && (Option.isSome(flags.loginUrl) || Option.isSome(flags.loginCode))) {
         return yield* usage("--clear-login cannot go with --login-url or --login-code.");
@@ -468,6 +525,7 @@ const updateCommand = Command.make("update", {
           const args = {
             id: flags.id,
             ...Option.match(flags.title, { onNone: () => ({}), onSome: (title) => ({ title }) }),
+            ...structured,
             ...Option.match(flags.category, {
               onNone: () => ({}),
               onSome: (category) => ({ category }),

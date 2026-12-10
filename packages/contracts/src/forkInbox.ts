@@ -59,6 +59,31 @@ export const forkInboxCategoryOf = (item: {
 }): ForkInboxCategory =>
   item.category ?? (item.kind === "login" ? "login" : item.kind === "info" ? "info" : "decision");
 
+/** How risky a change is, as the poster judges it. */
+export const ForkInboxRiskLevel = Schema.Literals(["LOW", "MEDIUM", "HIGH"]);
+export type ForkInboxRiskLevel = typeof ForkInboxRiskLevel.Type;
+
+/**
+ * The risk a merge or design card asks the user to accept, shown under its title before the
+ * body. `change`: what the code change could break. `design`: how far the design could be wrong.
+ * `designAccepted`: whether the user already agreed to the design.
+ */
+export const ForkInboxRisk = Schema.Struct({
+  change: ForkInboxRiskLevel,
+  design: ForkInboxRiskLevel,
+  designAccepted: Schema.Boolean,
+});
+export type ForkInboxRisk = typeof ForkInboxRisk.Type;
+
+/**
+ * Categories whose cards are built from `area` and `task` instead of a free title, so they read
+ * the same way every time: "<area>: <task>". A merge card also needs `risk`.
+ */
+export const FORK_INBOX_STRUCTURED_CATEGORIES: ReadonlySet<ForkInboxCategory> = new Set([
+  "merge",
+  "design",
+]);
+
 export const ForkInboxOptionStyle = Schema.Literals(["default", "primary", "danger"]);
 export type ForkInboxOptionStyle = typeof ForkInboxOptionStyle.Type;
 
@@ -116,7 +141,13 @@ export const ForkInboxItem = Schema.Struct({
   /** Null: taken from the kind (see `forkInboxCategoryOf`). */
   category: Schema.NullOr(ForkInboxCategory).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   status: ForkInboxStatus,
+  /** For a merge or design card, "<area>: <task>". */
   title: TrimmedNonEmptyString,
+  /** The epic or area in plain words; merge and design cards only. */
+  area: Schema.NullOr(TrimmedNonEmptyString).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  /** The change in plain words; merge and design cards only. */
+  task: Schema.NullOr(TrimmedNonEmptyString).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  risk: Schema.NullOr(ForkInboxRisk).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   /** Markdown. */
   body: Schema.String,
   options: Schema.Array(ForkInboxOption),
@@ -166,7 +197,13 @@ export type ForkInboxOptionInput = typeof ForkInboxOptionInput.Type;
 export const ForkInboxPostInput = Schema.Struct({
   kind: ForkInboxKind,
   category: Schema.optional(ForkInboxCategory),
-  title: TrimmedNonEmptyString,
+  /** Every card but merge and design. */
+  title: Schema.optional(TrimmedNonEmptyString),
+  /** Merge and design cards: the title is made from these. */
+  area: Schema.optional(TrimmedNonEmptyString),
+  task: Schema.optional(TrimmedNonEmptyString),
+  /** Required for merge, optional for design, refused elsewhere. */
+  risk: Schema.optional(ForkInboxRisk),
   body: Schema.optional(Schema.String),
   options: Schema.optional(Schema.Array(ForkInboxOptionInput)),
   recommendation: Schema.optional(Schema.String),
@@ -189,6 +226,9 @@ export type ForkInboxPostInput = typeof ForkInboxPostInput.Type;
 export const ForkInboxUpdateInput = Schema.Struct({
   id: TrimmedNonEmptyString,
   title: Schema.optional(TrimmedNonEmptyString),
+  area: Schema.optional(TrimmedNonEmptyString),
+  task: Schema.optional(TrimmedNonEmptyString),
+  risk: Schema.optional(Schema.NullOr(ForkInboxRisk)),
   body: Schema.optional(Schema.String),
   category: Schema.optional(Schema.NullOr(ForkInboxCategory)),
   options: Schema.optional(Schema.Array(ForkInboxOptionInput)),

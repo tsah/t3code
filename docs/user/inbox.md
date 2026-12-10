@@ -8,6 +8,16 @@ One page that lists everything agents and scripts are waiting on you for: decisi
 - Open cards are listed by category: login, merge, alert, design call, decision, info. Within one, cards that hold up more come first, then the oldest.
 - Questions an agent asked inside a thread (AskUserQuestion) show as read-only rows under "Questions waiting in threads".
 
+## Merge and design cards
+
+Merge and design cards always read the same way, so you can tell what they are about without remembering PR or ticket numbers:
+
+- The title is "area: task". The area is the epic or part of the product in plain words, such as "Admin LLM error logs". The task is the change, also in plain words.
+- Right under the title, a row of chips shows the risk: change risk and design risk (low, medium or high), and whether you already accepted the design. Merge cards always have it; design cards may.
+- Then the free text, the buttons and the links as usual. PR and ticket numbers go in the links: a card whose area or task names one ("#1234", "PR 1234", "TWE-1234") is refused.
+
+Posters give `area`, `task` and `risk` instead of a title (`--area`, `--task`, `--risk-change`, `--risk-design`, `--design-accepted yes|no` in `t3 inbox`). Cards posted before this keep their old title until their poster rewrites them.
+
 ## Keys
 
 | Key                 | Does                                                                                                  |
@@ -59,13 +69,13 @@ Every command takes `--base-dir` like other `t3` commands and talks to the runni
 | `t3 inbox get <id>`     | Print the card as JSON.                                                                                                                                                                                                                                                                                        |
 | `t3 inbox list`         | Every card on this machine: open ones and those closed in the last day. `--open` for open ones only (snoozed included), `--thread <id>` for cards posted from, answering to, or about that thread, `--json` for the full cards. Run it before settling a thread so you don't dismiss someone else's open card. |
 | `t3 inbox wait <id>`    | Block until the card closes (`--timeout <seconds>`). Prints the answer. With `--until-tap`, also returns when a keep-open button is picked after the wait began (or after `--after-tap <count>`), printing the option id.                                                                                      |
-| `t3 inbox update <id>`  | Change `--title`, `--body`, `--login-url`, `--login-code`, `--expires-in`; `--clear-login`; replace buttons with `--option` (repeatable) or remove them with `--no-options`.                                                                                                                                   |
+| `t3 inbox update <id>`  | Change `--title` (or `--area`, `--task` and the risk flags on merge and design cards), `--body`, `--login-url`, `--login-code`, `--expires-in`; `--clear-login`; replace buttons with `--option` (repeatable) or remove them with `--no-options`.                                                              |
 | `t3 inbox resolve <id>` | Close it as done (`--note`). Use when the thing it waited for happened.                                                                                                                                                                                                                                        |
 | `t3 inbox expire <id>`  | Close it as expired (`--note`). Use when a login code lapses.                                                                                                                                                                                                                                                  |
 
 `post` flags:
 
-- `--kind decision|question|login|info` and `--title` are required.
+- `--kind decision|question|login|info` is required. Every card but merge and design also needs `--title`.
 - `--category login|merge|alert|design|decision|info`: the card's place in the list and how it notifies (also on `update`). Default: `login` for login cards, `info` for info cards, else `decision`.
 - `--body <markdown>`; `--body -` reads stdin.
 - `--option id:label[:primary|danger][:comment][:keep-open]`, repeat up to 9. `comment` means the user must say why. `keep-open` makes a button that only wakes your script: picking it records `lastTap` (`optionId`, `at`, `count`), keeps the card open, and sends nothing to any thread. The card shows "You picked …" until you update it.
