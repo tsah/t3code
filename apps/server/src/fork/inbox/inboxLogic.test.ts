@@ -319,3 +319,16 @@ describe("merge and design cards", () => {
     expect([moved.title, moved.area, moved.risk]).toEqual(["Logs: Fix", null, null]);
   });
 });
+
+describe("answerMessageText with a reply place", () => {
+  it("tells the agent where the user will read the reply", () => {
+    const item = card();
+    const text = (replyIn: "thread" | "card" | null) =>
+      answerMessageText({ item, action: "answer", option: null, comment: "Why?", replyIn });
+    expect(text("thread")).toContain(
+      "Why?\n\nThe user will read your answer in this thread. Answer here; post no new card.",
+    );
+    expect(text("card")).toContain("post it on a new card (same dedupeKey)");
+    expect(text(null)).toBe("[T3 Inbox] Merge PR 42?: comment\n\nWhy?\n\n(Inbox card ibx_1)");
+  });
+});

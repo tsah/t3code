@@ -15,6 +15,7 @@ import {
   type ForkInboxOptionInput,
   type ForkInboxPostInput,
   type ForkInboxQuietHours,
+  type ForkInboxReplyIn,
   type ForkInboxRisk,
   type ForkInboxUpdateInput,
   type ThreadId,
@@ -351,11 +352,25 @@ export const answerMessageText = (input: {
   readonly action: "answer" | "skip";
   readonly option: ForkInboxOption | null;
   readonly comment: string | null;
+  readonly replyIn?: ForkInboxReplyIn | null;
 }): string => {
   const what =
     input.action === "skip" ? "skipped" : input.option !== null ? input.option.label : "comment";
   const lines = [`[T3 Inbox] ${input.item.title}: ${what}`];
-  if (input.comment !== null && input.comment.trim() !== "") lines.push("", input.comment.trim());
+  if (input.comment !== null && input.comment.trim() !== "") {
+    lines.push("", input.comment.trim());
+    if (input.replyIn === "thread") {
+      lines.push(
+        "",
+        "The user will read your answer in this thread. Answer here; post no new card.",
+      );
+    } else if (input.replyIn === "card") {
+      lines.push(
+        "",
+        "The user will look for your answer in the Inbox: post it on a new card (same dedupeKey).",
+      );
+    }
+  }
   if (input.item.answerToThreadId !== input.item.sourceThreadId) {
     lines.push("", ...cardContext(input.item));
   }

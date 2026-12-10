@@ -220,6 +220,7 @@ const make = Effect.gen(function* () {
       by: "server",
       resolvedAt: at,
       delivery: "none",
+      replyIn: null,
     },
   });
 
@@ -241,6 +242,7 @@ const make = Effect.gen(function* () {
         by: "poster",
         resolvedAt: at,
         delivery: "none",
+        replyIn: null,
       },
     });
   });

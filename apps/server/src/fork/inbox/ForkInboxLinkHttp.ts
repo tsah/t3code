@@ -8,6 +8,7 @@ import {
   FORK_INBOX_LINK_ANSWER_ROUTE,
   FORK_INBOX_LINK_ITEMS_ROUTE,
   ForkInboxAnswerAction,
+  ForkInboxReplyIn,
   IsoDateTime,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -65,6 +66,7 @@ const decodeAnswer = Schema.decodeUnknownOption(
     action: ForkInboxAnswerAction,
     optionId: Schema.optional(Schema.String),
     comment: Schema.optional(Schema.String),
+    replyIn: Schema.optional(ForkInboxReplyIn),
     snoozeUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
   }),
 );

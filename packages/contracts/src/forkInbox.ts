@@ -114,6 +114,13 @@ export const ForkInboxLogin = Schema.Struct({
 });
 export type ForkInboxLogin = typeof ForkInboxLogin.Type;
 
+/**
+ * Where the user wants the reply to a comment: in the card's thread, which they open and read,
+ * or on a new card. Null when there was no comment to reply to.
+ */
+export const ForkInboxReplyIn = Schema.Literals(["thread", "card"]);
+export type ForkInboxReplyIn = typeof ForkInboxReplyIn.Type;
+
 export const ForkInboxResolution = Schema.Struct({
   /** The option picked; null for a skip, a dismissal, a comment alone, or a poster's close. */
   optionId: Schema.NullOr(Schema.String),
@@ -124,6 +131,7 @@ export const ForkInboxResolution = Schema.Struct({
   resolvedAt: IsoDateTime,
   /** Whether the answer went to `answerToThreadId` as the user's message. */
   delivery: Schema.Literals(["sent", "none"]),
+  replyIn: Schema.NullOr(ForkInboxReplyIn).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
 });
 export type ForkInboxResolution = typeof ForkInboxResolution.Type;
 
@@ -250,6 +258,8 @@ export const ForkInboxAnswerInput = Schema.Struct({
   action: ForkInboxAnswerAction,
   optionId: Schema.optional(Schema.String),
   comment: Schema.optional(Schema.String),
+  /** With a comment: where the user will read the reply. */
+  replyIn: Schema.optional(ForkInboxReplyIn),
   /** For `snooze`: when the card comes back; null wakes it now. */
   snoozeUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
 });

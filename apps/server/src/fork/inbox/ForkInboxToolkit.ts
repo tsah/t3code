@@ -240,6 +240,7 @@ export const layer = McpToolAccess.toLayer(ForkInboxToolkit, {
             by: "poster",
             resolvedAt: at,
             delivery: "none",
+            replyIn: null,
           },
         })
         .pipe(Effect.mapError(fromStore));

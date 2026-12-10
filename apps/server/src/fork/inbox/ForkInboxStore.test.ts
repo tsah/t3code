@@ -82,6 +82,7 @@ it.effect("an expired card closes when listed, and a closed card refuses a secon
           by: "poster",
           resolvedAt: "2026-12-08T10:00:00.000Z",
           delivery: "none",
+          replyIn: null,
         },
       })
       .pipe(Effect.flip);
@@ -269,6 +270,7 @@ it.effect(
       expect((yield* store.get(onSettled.id))?.resolution).toMatchObject({
         by: "user",
         delivery: "none",
+        replyIn: null,
       });
     }).pipe(Effect.provide(Layer.merge(freshStore(), threads)));
   },

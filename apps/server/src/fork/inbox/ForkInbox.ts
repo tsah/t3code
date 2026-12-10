@@ -12,6 +12,7 @@ import {
   type ForkInboxEntry,
   ForkInboxItem,
   ForkInboxRefusedError,
+  type ForkInboxReplyIn,
   MessageId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -63,6 +64,7 @@ export interface AnswerInput {
   readonly action: ForkInboxAnswerAction;
   readonly optionId?: string | undefined;
   readonly comment?: string | undefined;
+  readonly replyIn?: ForkInboxReplyIn | undefined;
   readonly snoozeUntil?: string | null | undefined;
 }
 
@@ -131,6 +133,13 @@ export const answerLocal = Effect.fn("ForkInbox.answerLocal")(function* (input: 
         by: "user",
         resolvedAt: at,
         delivery: delivers ? "sent" : "none",
+        // Only a comment asks for a reply; a card no thread answers can only reply on a card.
+        replyIn:
+          comment === null || input.action === "dismiss"
+            ? null
+            : item.answerToThreadId === null
+              ? "card"
+              : (input.replyIn ?? "thread"),
       },
     })
     .pipe(
@@ -167,6 +176,7 @@ export const answerLocal = Effect.fn("ForkInbox.answerLocal")(function* (input: 
         action: input.action === "skip" ? "skip" : "answer",
         option,
         comment,
+        replyIn: closedItem.resolution?.replyIn ?? null,
       }),
       attachments: [],
       mode: "auto",
@@ -280,6 +290,7 @@ export const answerForRpc = Effect.fn("ForkInbox.answerForRpc")(function* (
       action: input.action,
       ...(input.optionId === undefined ? {} : { optionId: input.optionId }),
       ...(input.comment === undefined ? {} : { comment: input.comment }),
+      ...(input.replyIn === undefined ? {} : { replyIn: input.replyIn }),
       ...(input.snoozeUntil === undefined ? {} : { snoozeUntil: input.snoozeUntil }),
     },
   }).pipe(
@@ -330,6 +341,7 @@ export const closeCardsOfDoneThreads = Effect.fn("ForkInbox.closeCardsOfDoneThre
           by: "user",
           resolvedAt,
           delivery: "none",
+          replyIn: null,
         },
       })
       .pipe(Effect.ignore);

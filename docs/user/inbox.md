@@ -8,6 +8,10 @@ One page that lists everything agents and scripts are waiting on you for: decisi
 - Open cards are listed by category: login, merge, alert, design call, decision, info. Within one, cards that hold up more come first, then the oldest.
 - Questions an agent asked inside a thread (AskUserQuestion) show as read-only rows under "Questions waiting in threads".
 
+## Where the reply comes
+
+A comment asks the agent something, so you choose where it answers. **Reply in the thread** (`Enter`, or `⌘/Ctrl+Enter` in the comment box) opens the thread and tells the agent you will read its answer there and it should post no new card. **Reply on a card** (`Shift+Enter`) keeps you in the Inbox and tells the agent to answer on a new card with the same `dedupeKey`. The message says which, and the card's `resolution.replyIn` records it (`thread`, `card`, or null for an answer without a comment), as `t3 inbox get --json` and `t3 inbox list --json` show. A card with no answer thread always replies on a card.
+
 ## Merge and design cards
 
 Merge and design cards always read the same way, so you can tell what they are about without remembering PR or ticket numbers:
@@ -46,8 +50,8 @@ The card list and the card scroll separately.
 
 `a` (or **Annotate**) opens the card's text in [annotation mode](annotate.md): quote passages and add a note to each. Any open card whose answer goes to a thread can be annotated.
 
-- `⌘/Ctrl+Enter` (**Start discussion**) sends, then opens the thread so you can follow the reply.
-- `⌘/Ctrl+Shift+Enter` sends and keeps you in the Inbox.
+- `⌘/Ctrl+Enter` (**Reply in the thread**) sends, then opens the thread, where the agent answers.
+- `⌘/Ctrl+Shift+Enter` (**Reply on a card**) sends and keeps you in the Inbox; the agent answers on a new card.
 
 Either way the thread gets one message from you: `[T3 Inbox] <title>: comment`, then each quote as a `>` block with its note, so the thread knows which card and which lines you mean. The card closes as answered. A picked option and a typed comment go along with it. `Esc` leaves and keeps the notes until you send or discard them (in memory only).
 

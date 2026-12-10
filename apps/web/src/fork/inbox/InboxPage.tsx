@@ -292,7 +292,7 @@ function CardDetail({
       : choice === "tomorrow"
         ? gt`Tomorrow 9:00`
         : gt`Monday 9:00`;
-  // A comment starts a discussion: sending it opens the thread. A plain option pick does not.
+  // A comment asks for a reply, in the thread (which opens) or on a new card. A plain pick does not.
   const discussing = onOpenThread !== null && comment.trim() !== "";
 
   const onCommentKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -432,14 +432,14 @@ function CardDetail({
             onKeyDown={onCommentKey}
             placeholder={
               option?.requiresComment === true
-                ? gt`Say why (required). ⌘/Ctrl+Enter sends and opens the thread to discuss; add Shift to stay here.`
-                : gt`Comment (optional) to start a discussion. ⌘/Ctrl+Enter sends and opens the thread; add Shift to stay here.`
+                ? gt`Say why (required). ⌘/Ctrl+Enter: the agent replies in the thread, which opens. Add Shift: it replies on a new card and you stay here.`
+                : gt`Comment (optional). ⌘/Ctrl+Enter: the agent replies in the thread, which opens. Add Shift: it replies on a new card and you stay here.`
             }
             rows={3}
           />
           <div className="flex flex-wrap items-center gap-2">
             <Button disabled={blocker !== null || busy} onClick={() => onSend(true)}>
-              {discussing ? <T>Start discussion</T> : <T>Send</T>}
+              {discussing ? <T>Reply in the thread</T> : <T>Send</T>}
               <Kbd>↵</Kbd>
             </Button>
             {discussing ? (
@@ -448,7 +448,7 @@ function CardDetail({
                 disabled={blocker !== null || busy}
                 onClick={() => onSend(false)}
               >
-                <T>Send, stay here</T>
+                <T>Reply on a card</T>
                 <Kbd>⇧↵</Kbd>
               </Button>
             ) : null}
@@ -737,10 +737,10 @@ function CardAnnotate({
         onSend(annotations, primary);
         return true;
       }}
-      sendLabel={gt`Start discussion`}
-      sendHint={gt`send and open the thread`}
-      secondaryLabel={gt`Send, stay here`}
-      secondaryHint={gt`send, stay here`}
+      sendLabel={gt`Reply in the thread`}
+      sendHint={gt`send; the reply comes in the thread, which opens`}
+      secondaryLabel={gt`Reply on a card`}
+      secondaryHint={gt`send; the reply comes on a new card`}
     />
   );
 }
@@ -849,6 +849,10 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
         // A pick of a button the poster has since removed is dropped, not sent.
         ...(action === "answer" && option !== null ? { optionId: option.id } : {}),
         ...(action !== "dismiss" && comment.trim() !== "" ? { comment } : {}),
+        // With a comment, where the user will read the reply: the thread they open, or a card.
+        ...(action === "answer" && comment.trim() !== "" && !keepsOpen
+          ? { replyIn: options.openThread === true && threadOf(entry) !== null ? "thread" : "card" }
+          : {}),
       },
     });
     setBusyKey(null);
@@ -1110,8 +1114,9 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
               <p className="hidden text-center text-muted-foreground text-xs md:block">
                 <T>
                   j/k scroll · h/l previous/next card · 1–9 pick · c comment · Enter send (with a
-                  comment, also opens the thread) · Shift+Enter send and stay · a annotate · z
-                  snooze · s skip · d dismiss · o open thread · g open login page
+                  comment, the reply comes in the thread, which opens) · Shift+Enter send, reply on
+                  a card · a annotate · z snooze · s skip · d dismiss · o open thread · g open login
+                  page
                 </T>
               </p>
             </div>
