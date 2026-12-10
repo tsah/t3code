@@ -182,6 +182,7 @@ const postCommand = Command.make("post", {
     Flag.withDescription("What the user does: pick an option, answer, sign in, or just read."),
   ),
   category: Flag.Literals("category", [
+    "report",
     "login",
     "merge",
     "alert",
@@ -190,7 +191,7 @@ const postCommand = Command.make("post", {
     "info",
   ]).pipe(
     Flag.withDescription(
-      "Sets its place and how it notifies. login, merge and alert push at once; design and decision push in a batch at most every 30 minutes; info never pushes. Default: from the kind (login, info, else decision).",
+      "Sets its place and how it notifies. report is a status report to read first: it sorts above everything, and a repost under its --dedupe-key replaces it and pushes again. report, login, merge and alert push at once; design and decision push in a batch at most every 30 minutes; info never pushes. Default: from the kind (login, info, else decision).",
     ),
     Flag.optional,
   ),
@@ -466,6 +467,7 @@ const updateCommand = Command.make("update", {
   ...structuredFlags,
   body: optionalString("body", "New Markdown body, or - for stdin."),
   category: Flag.Literals("category", [
+    "report",
     "login",
     "merge",
     "alert",

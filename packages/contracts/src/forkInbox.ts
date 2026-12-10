@@ -30,10 +30,12 @@ export const ForkInboxStatus = Schema.Literals([
 export type ForkInboxStatus = typeof ForkInboxStatus.Type;
 
 /**
- * What a card is about, which sets its place in the Inbox and how it notifies. Most urgent first:
- * login, merge, alert, design, decision, info. A card without one takes it from its kind.
+ * What a card is about, which sets its place in the Inbox and how it notifies. First on top:
+ * report (a status report to read first), then login, merge, alert, design, decision, info. A card
+ * without one takes it from its kind.
  */
 export const ForkInboxCategory = Schema.Literals([
+  "report",
   "login",
   "merge",
   "alert",
@@ -44,12 +46,13 @@ export const ForkInboxCategory = Schema.Literals([
 export type ForkInboxCategory = typeof ForkInboxCategory.Type;
 
 export const FORK_INBOX_CATEGORY_RANK: Readonly<Record<ForkInboxCategory, number>> = {
-  login: 0,
-  merge: 1,
-  alert: 2,
-  design: 3,
-  decision: 4,
-  info: 5,
+  report: 0,
+  login: 1,
+  merge: 2,
+  alert: 3,
+  design: 4,
+  decision: 5,
+  info: 6,
 };
 
 /** The card's category: its own, else login, info, or decision by kind. */

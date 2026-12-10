@@ -120,8 +120,10 @@ describe("compareEntries", () => {
       entry("decision-blocking", { holdsUp: ["release", "deploy"] }),
       entry("closed-new", { status: "skipped", updatedAt: "2026-12-08T12:00:00.000Z" }),
       entry("login", { kind: "login" }),
+      entry("report", { kind: "info", category: "report" }),
     ].sort(compareEntries);
     expect(sorted.map((e) => e.item.id)).toEqual([
+      "report",
       "login",
       "merge",
       "alert",
@@ -207,6 +209,14 @@ describe("repostOnto", () => {
     expect([merged.id, merged.title, merged.supersedes]).toEqual(["ibx_1", "Again", "ibx_0"]);
     expect(repostOnto(existing, { ...fresh, supersedes: "ibx_9" }, at).supersedes).toBe("ibx_9");
   });
+
+  it("replaces a report with a new card, so it is announced again", () => {
+    const report = { kind: "info" as const, category: "report" as const, options: [] };
+    const existing = card({ ...report, dedupeKey: "morning-sm" });
+    const fresh = card({ ...report, id: "ibx_new", dedupeKey: "morning-sm", title: "Today" });
+    const merged = repostOnto(existing, fresh, at);
+    expect([merged.id, merged.title, merged.supersedes]).toEqual(["ibx_new", "Today", "ibx_1"]);
+  });
 });
 
 describe("inQuietHours", () => {
@@ -231,6 +241,8 @@ describe("pushMessage", () => {
       body: "AWS prod read",
     });
     expect(pushMessage([merge], [merge]).title).toBe("Merge waiting");
+    const report = { kind: "info" as const, category: "report" as const, title: "Morning" };
+    expect(pushMessage([report], [report]).title).toBe("Report");
     expect(pushMessage([login, merge], [merge])).toMatchObject({
       title: "2 cards waiting",
       body: "Merge PR 42?",

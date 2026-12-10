@@ -23,6 +23,7 @@ import {
 
 /** Categories that push as soon as they arrive. */
 export const URGENT_CATEGORIES: ReadonlySet<ForkInboxCategory> = new Set([
+  "report",
   "login",
   "merge",
   "alert",
@@ -223,17 +224,21 @@ export const repostOnto = (
   existing: ForkInboxItem,
   fresh: ForkInboxItem,
   now: string,
-): ForkInboxItem => ({
-  ...fresh,
-  id: existing.id,
-  // A snooze is the user's; a new version of the card does not undo it.
-  snoozedUntil: existing.snoozedUntil,
-  lastTap: existing.lastTap,
-  // A repost naming the card it lands on replaces nothing: the card keeps what it replaced.
-  supersedes: fresh.supersedes === existing.id ? existing.supersedes : fresh.supersedes,
-  createdAt: existing.createdAt,
-  updatedAt: now,
-});
+): ForkInboxItem =>
+  // A new report replaces the old one as a new card, so it is announced again.
+  forkInboxCategoryOf(fresh) === "report"
+    ? { ...fresh, supersedes: existing.id }
+    : {
+        ...fresh,
+        id: existing.id,
+        // A snooze is the user's; a new version of the card does not undo it.
+        snoozedUntil: existing.snoozedUntil,
+        lastTap: existing.lastTap,
+        // A repost naming the card it lands on replaces nothing: the card keeps what it replaced.
+        supersedes: fresh.supersedes === existing.id ? existing.supersedes : fresh.supersedes,
+        createdAt: existing.createdAt,
+        updatedAt: now,
+      };
 
 export const applyUpdate = (
   item: ForkInboxItem,

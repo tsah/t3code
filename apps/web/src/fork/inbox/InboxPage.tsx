@@ -113,6 +113,8 @@ function useCategoryLabel() {
   const gt = useGT();
   return (category: ForkInboxCategory) => {
     switch (category) {
+      case "report":
+        return gt`Report`;
       case "login":
         return gt`Login`;
       case "merge":
@@ -311,7 +313,7 @@ function CardDetail({
         <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
           <Badge
             variant={
-              ["login", "merge", "alert", "decision"].includes(forkInboxCategoryOf(item))
+              ["report", "login", "merge", "alert", "decision"].includes(forkInboxCategoryOf(item))
                 ? "warning"
                 : "outline"
             }
@@ -486,7 +488,13 @@ function CardDetail({
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" disabled={busy} onClick={onDismiss}>
             <CircleCheckIcon />
-            {item.kind === "login" ? <T>Dismiss</T> : <T>Got it</T>}
+            {item.kind === "login" ? (
+              <T>Dismiss</T>
+            ) : forkInboxCategoryOf(item) === "report" ? (
+              <T>Read</T>
+            ) : (
+              <T>Got it</T>
+            )}
             <Kbd>d</Kbd>
           </Button>
           {onAnnotate !== null ? (

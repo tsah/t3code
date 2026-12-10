@@ -58,6 +58,8 @@ type PushCard = Pick<ForkInboxItem, "kind" | "category" | "title">;
 
 const cardTitle = (card: PushCard) => {
   switch (forkInboxCategoryOf(card)) {
+    case "report":
+      return "Report";
     case "login":
       return "Login request";
     case "merge":
