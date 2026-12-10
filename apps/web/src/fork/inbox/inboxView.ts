@@ -74,11 +74,12 @@ export type InboxKeyAction =
   | { readonly type: "openThread" }
   | { readonly type: "annotate" }
   | { readonly type: "snooze" }
-  | { readonly type: "openLogin" };
+  | { readonly type: "openLogin" }
+  | { readonly type: "toggleList" };
 
 /**
  * What a key does on the page, outside the comment box: j/k scroll the card, h/l move between
- * cards, the rest act on the card.
+ * cards, b shows or hides the card list, the rest act on the card.
  */
 export function keyAction(input: {
   readonly key: string;
@@ -117,6 +118,8 @@ export function keyAction(input: {
       return { type: "snooze" };
     case "g":
       return { type: "openLogin" };
+    case "b":
+      return { type: "toggleList" };
   }
   if (/^[1-9]$/.test(input.key)) return { type: "pick", index: Number(input.key) - 1 };
   return null;

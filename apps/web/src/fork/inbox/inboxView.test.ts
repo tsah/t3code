@@ -141,6 +141,7 @@ describe("keyAction", () => {
     expect(keyAction({ key: "a", modifier: false })).toEqual({ type: "annotate" });
     expect(keyAction({ key: "s", modifier: false })).toEqual({ type: "skip" });
     expect(keyAction({ key: "g", modifier: false })).toEqual({ type: "openLogin" });
+    expect(keyAction({ key: "b", modifier: false })).toEqual({ type: "toggleList" });
     expect(keyAction({ key: "j", modifier: true })).toBeNull();
   });
 });

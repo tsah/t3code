@@ -25,6 +25,7 @@ import {
   InboxIcon,
   KeyRoundIcon,
   MessageCircleQuestionIcon,
+  PanelRightIcon,
   HighlighterIcon,
   SquareCheckBigIcon,
   InfoIcon,
@@ -784,6 +785,8 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map());
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [showClosed, setShowClosed] = useState(false);
+  // The card list stays hidden until asked for: the card itself is the page.
+  const [listOpen, setListOpen] = useState(false);
   const [annotatingKey, setAnnotatingKey] = useState<string | null>(null);
   const [snoozeMenuKey, setSnoozeMenuKey] = useState<string | null>(null);
   const nowMs = useInboxClock();
@@ -973,6 +976,11 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
       pane.scrollBy({ top: action.step * distance, behavior: "smooth" });
       return;
     }
+    if (action.type === "toggleList") {
+      event.preventDefault();
+      setListOpen((current) => !current);
+      return;
+    }
     if (action.type === "move") {
       event.preventDefault();
       setFocusKey(stepFrom(navigable, focusKey, action.step));
@@ -1058,19 +1066,38 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
           <span className="text-muted-foreground text-xs">
             {gt`${{ open: openEntries.length }} open`}
           </span>
+          <Button
+            variant={listOpen ? "secondary" : "ghost-muted"}
+            size="sm"
+            className="ms-auto"
+            aria-pressed={listOpen}
+            onClick={() => {
+              setListOpen((current) => !current);
+              pageRef.current?.focus();
+            }}
+          >
+            <PanelRightIcon />
+            <T>Cards</T>
+            <Kbd>b</Kbd>
+          </Button>
         </WorkspacePageHeader>
 
         <div
           ref={pageRef}
           tabIndex={-1}
           onKeyDown={onKeyDown}
-          className="flex min-h-0 flex-1 flex-col overflow-y-auto outline-none md:flex-row-reverse md:overflow-hidden"
+          className="flex min-h-0 flex-1 flex-col overflow-y-auto outline-none md:flex-row md:overflow-hidden"
         >
           <main
             ref={cardPaneRef}
             className="scrollbar-gutter-both min-w-0 flex-1 px-4 py-6 md:overflow-y-auto md:px-8"
           >
             <div className="mx-auto flex min-h-full w-full max-w-(--chat-content-max-width) flex-col justify-center gap-3">
+              {unreachable.length > 0 ? (
+                <p className="rounded-md bg-warning/8 px-2 py-1 text-warning-foreground text-xs">
+                  {gt`Could not reach: ${{ machines: unreachable.join(", ") }}`}
+                </p>
+              ) : null}
               {focused === null ? (
                 <div className="flex flex-col items-center gap-2 py-16 text-center text-muted-foreground">
                   <InboxIcon className="size-8" />
@@ -1124,18 +1151,15 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
                   j/k scroll · h/l previous/next card · 1–9 pick · c comment · Enter send (with a
                   comment, the reply comes in the thread, which opens) · Shift+Enter send, reply on
                   a card · a annotate · z snooze · s skip · d dismiss · o open thread · g open login
-                  page
+                  page · b card list
                 </T>
               </p>
             </div>
           </main>
 
-          <aside className="flex w-full shrink-0 flex-col gap-4 border-t px-3 py-4 md:w-72 md:overflow-y-auto md:border-t-0 md:border-r">
-            {unreachable.length > 0 ? (
-              <p className="rounded-md bg-warning/8 px-2 py-1 text-warning-foreground text-xs">
-                {gt`Could not reach: ${{ machines: unreachable.join(", ") }}`}
-              </p>
-            ) : null}
+          <aside
+            className={`${listOpen ? "flex" : "hidden"} w-full shrink-0 flex-col gap-4 border-t px-3 py-4 md:w-72 md:overflow-y-auto md:border-t-0 md:border-l`}
+          >
             <nav className="flex flex-col gap-0.5">
               {openEntries.map((entry) => (
                 <CardRow

@@ -43,8 +43,9 @@ Posters give `area`, `task` and `risk` instead of a title (`--area`, `--task`, `
 | `d`                 | Dismiss any open card, including decisions (nothing is sent)                                          |
 | `o`                 | Open the card's thread                                                                                |
 | `g`                 | Open a login card's approval page                                                                     |
+| `b`                 | Show or hide the card list (on the right; hidden when the page opens)                                 |
 
-The card list and the card scroll separately.
+The card list opens on the right with `b` or the **Cards** button, and is hidden each time the page opens. It holds snoozed and recently closed cards, questions waiting in threads, and the phone notification settings. The card list and the card scroll separately.
 
 ## Snooze
 
