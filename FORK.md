@@ -1,0 +1,68 @@
+# Tsah's fork of T3 Code
+
+This is a fork of [T3 Code](https://github.com/pingdotgg/t3code) that adds tools for running many agent threads at once and managing them from the keyboard and the phone. Everything else is upstream T3 Code, merged in every day.
+
+- **Branch:** `tsah/fork` on [github.com/tsah/t3code](https://github.com/tsah/t3code). Everyone runs this branch.
+- **Set it up:** [Setting up the fork](docs/user/fork-setup.md) has the steps and ready-made prompts for your coding agent, for a Mac and for a Linux server.
+- **Changes:** ask Tsah. The fork's code lives in `apps/{server,web,desktop}/src/fork/`, `packages/contracts/src/fork*.ts`, `apps/server/src/cli/fork*.ts` and small `// Fork-only` hooks in upstream files.
+
+## Features
+
+| Feature                                         | What it does                                                                                                          | Keys and settings                                    |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| [Inbox](#inbox)                                 | One page for everything agents need from you: decisions, merges, sign-ins, alerts. Answer from the app or your phone. | `mod+i`; `t3_inbox_*` tools; `t3 inbox` CLI          |
+| [Annotate replies](#annotate-replies)           | Mark lines of a reply from the keyboard, add notes, and send them all back as one message.                            | `mod+y`                                              |
+| [Thread lineage](#thread-lineage)               | A full-screen tree of every thread on every linked machine: who started whom, and what needs you first.               | `mod+k` (the command palette moves to `mod+shift+y`) |
+| [Escape stops the turn](#escape-stops-the-turn) | `Esc` in the composer stops the running turn.                                                                         | `thread.stop`, default `Esc`                         |
+| [Launched threads](#launched-threads)           | Threads an agent launches remember their parent, keep running when it stops, and report back when they finish.        | `t3_thread_launch`, `notifyParent`                   |
+| [Usage-limit takeover](#usage-limit-takeover)   | When a thread hits a usage limit, it moves to your next account and carries on.                                       | Settings → Usage-limit takeover; `forkUsageTakeover` |
+| [Self-update](#self-update)                     | The Mac app builds new fork commits by itself and offers Restart to update.                                           | automatic                                            |
+| [Linux servers](#linux-servers)                 | Build and install the fork as a Linux machine's T3 server.                                                            | `scripts/fork-install-cli.sh`                        |
+
+## Inbox
+
+`mod+i` opens the Inbox: cards that agents and scripts post when only you can decide or do something. Cards sort by category (sign-ins, merges, alerts, design calls, decisions, info) and send phone notifications by urgency. Merge and design cards always read "area: task" with their risk under the title. You pick an option, comment, annotate the card, or snooze it, and your answer goes to the thread that does the work as your own message. Agents post with the `t3_inbox_*` tools; scripts with `t3 inbox`.
+
+Code: `apps/web/src/fork/inbox`, `apps/server/src/fork/inbox`, `apps/server/src/cli/forkInbox.ts`. Docs: [Inbox](docs/user/inbox.md).
+
+## Annotate replies
+
+`mod+y` opens the last assistant reply in annotation mode. You move through it and mark lines with the keyboard only, type a note on each, and one key sends every quote and note as your next message.
+
+Code: `apps/web/src/fork/annotate`. Docs: [Annotate replies](docs/user/annotate.md).
+
+## Thread lineage
+
+`mod+k` opens a full-screen tree of your threads across every linked machine: launched threads under the thread that launched them, forks and subagents under theirs. Threads that need you come first, settled ones fold away, and you open any thread from the keyboard. The fork moves the command palette to `mod+shift+y`.
+
+Code: `apps/web/src/fork/lineage`. Docs: [Thread lineage](docs/user/lineage-view.md).
+
+## Escape stops the turn
+
+`Esc` in the composer stops the running turn, unless an open menu, the find bar or a held send takes that `Esc` first. Rebind or unbind `thread.stop` in Settings → Keybindings.
+
+Code: `apps/web/src/fork/escStop`. Docs: [Escape stops the turn](docs/user/escape-stops-turn.md).
+
+## Launched threads
+
+A thread started with `t3_thread_launch` is a top-level thread that remembers the thread that launched it. Unlike a subagent, it keeps running when its parent stops. Move or detach the link in the lineage view, or with `t3_thread_attach` and `t3_thread_detach`. With `notifyParent`, it messages the parent when it finishes or stops to ask you something, including its last reply.
+
+Code: `apps/server/src/fork/ForkThreadLinks.ts`, `ForkParentNotify.ts`. Docs: [Launch parent links](docs/user/launch-parent-links.md), [Launched-thread reports](docs/user/launched-thread-reports.md).
+
+## Usage-limit takeover
+
+When a top-level thread stops on a provider usage limit, it switches in place to the next provider account in your chain, with the conversation handed over, and sends one message to carry on. It is off until you turn it on and list your accounts.
+
+Code: `apps/server/src/fork/ForkUsageTakeover.ts`, `apps/web/src/fork/ForkUsageTakeoverSettings.tsx`. Docs: [Usage-limit takeover](docs/user/usage-limit-takeover.md).
+
+## Self-update
+
+The Mac app (`/Applications/T3 Code (Fork).app`) checks the fork every 10 minutes, builds new commits in the background from a checkout at `~/dev/t3code-fork`, and offers **Restart to update**. It follows the fork on GitHub, so you never pull by hand.
+
+Code: `apps/desktop/src/fork/selfUpdate`, `apps/web/src/fork/selfUpdate`. Docs: [Fork self-update](docs/user/fork-self-update.md).
+
+## Linux servers
+
+Linux has no self-update: `scripts/fork-install-cli.sh` builds the fork's CLI on the machine and installs it as its `t3` and background service. Run it again to update. Don't use `t3 update` on a fork server: it installs upstream's release over the fork.
+
+Docs: [Installing the fork on a Linux server](docs/user/fork-server-install.md).

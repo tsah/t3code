@@ -255,4 +255,44 @@ describe("probeForkSource", () => {
       tip: { sha: side },
     });
   });
+
+  it("follows origin's copy of the branch when it is ahead, and keeps local work ahead of it", async () => {
+    const run = (cwd: string, ...args: string[]) =>
+      NodeChildProcess.execFileSync("git", ["-C", cwd, ...args], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: "t",
+          GIT_AUTHOR_EMAIL: "t@t",
+          GIT_COMMITTER_NAME: "t",
+          GIT_COMMITTER_EMAIL: "t@t",
+        },
+      }).trim();
+    const upstream = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-origin-"));
+    const clone = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-clone-"));
+    try {
+      run(upstream, "init", "-q", "-b", "tsah/fork");
+      run(upstream, "commit", "--allow-empty", "-q", "-m", "base");
+      const base = run(upstream, "rev-parse", "HEAD");
+      run(clone, "clone", "-q", "-b", "tsah/fork", upstream, ".");
+      run(upstream, "commit", "--allow-empty", "-q", "-m", "feat: from the fork owner");
+      const pushed = run(upstream, "rev-parse", "HEAD");
+      // The clone never pulled: the probe fetches and offers origin's commit.
+      expect(await probeForkSource(clone, base.slice(0, 12))).toEqual({
+        _tag: "Behind",
+        tip: { sha: pushed, subjects: ["feat: from the fork owner"], count: 1 },
+      });
+      // Local work on top of origin's tip is what runs.
+      run(clone, "merge", "-q", "--ff-only", "origin/tsah/fork");
+      run(clone, "commit", "--allow-empty", "-q", "-m", "feat: local");
+      const local = run(clone, "rev-parse", "HEAD");
+      expect(await probeForkSource(clone, base.slice(0, 12))).toMatchObject({
+        _tag: "Behind",
+        tip: { sha: local },
+      });
+    } finally {
+      NodeFS.rmSync(upstream, { recursive: true, force: true });
+      NodeFS.rmSync(clone, { recursive: true, force: true });
+    }
+  });
 });

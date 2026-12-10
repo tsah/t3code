@@ -66,6 +66,7 @@ echo "Built $archive"
 
 # Same layout as scripts/install.sh: <T3 home>/runtime/versions/<version>.
 versions="$t3_home/runtime/versions"
+mkdir -p "$versions"
 staging="$(mktemp -d "$versions/.staging-XXXXXX")"
 tar -xzf "$archive" -C "$staging" --strip-components=1
 "$staging/t3" --version

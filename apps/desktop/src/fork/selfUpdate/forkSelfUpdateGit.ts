@@ -12,12 +12,15 @@ export type ForkSourceProbe =
   | { readonly _tag: "Current" }
   | { readonly _tag: "Behind"; readonly tip: ForkCommit };
 
-function git(cwd: string, args: ReadonlyArray<string>) {
+/** A fetch that hangs (no network, a credential prompt) must not stall the check. */
+const FETCH_TIMEOUT_MS = 60_000;
+
+function git(cwd: string, args: ReadonlyArray<string>, timeout = 0) {
   return new Promise<{ readonly code: number; readonly stdout: string }>((resolve) => {
     NodeChildProcess.execFile(
       "git",
       ["-C", cwd, ...args],
-      { maxBuffer: 1024 * 1024 },
+      { maxBuffer: 1024 * 1024, timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } },
       (error, stdout) => {
         const code = error === null ? 0 : typeof error.code === "number" ? error.code : 1;
         resolve({ code, stdout: String(stdout) });
@@ -26,12 +29,26 @@ function git(cwd: string, args: ReadonlyArray<string>) {
   });
 }
 
+async function revParse(sourceDir: string, ref: string): Promise<string | null> {
+  const result = await git(sourceDir, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+  return result.code === 0 ? result.stdout.trim() : null;
+}
+
+/**
+ * The commit to run: the branch here, or `origin`'s copy of it when that is further ahead, so a
+ * checkout that only follows the fork (a teammate's) updates without anyone pulling. A local
+ * branch ahead of or apart from `origin` wins: unpushed work here is what its owner means to run.
+ */
 async function resolveTip(sourceDir: string, branch: string): Promise<string | null> {
-  for (const ref of [`refs/heads/${branch}^{commit}`, "HEAD^{commit}"]) {
-    const result = await git(sourceDir, ["rev-parse", "--verify", "--quiet", ref]);
-    if (result.code === 0) return result.stdout.trim();
+  // Best effort: offline, the last fetched copy still counts.
+  await git(sourceDir, ["fetch", "--quiet", "origin", branch], FETCH_TIMEOUT_MS);
+  const local = await revParse(sourceDir, `refs/heads/${branch}`);
+  const remote = await revParse(sourceDir, `refs/remotes/origin/${branch}`);
+  if (local !== null && remote !== null && local !== remote) {
+    const remoteAhead = await git(sourceDir, ["merge-base", "--is-ancestor", local, remote]);
+    return remoteAhead.code === 0 ? remote : local;
   }
-  return null;
+  return local ?? remote ?? (await revParse(sourceDir, "HEAD"));
 }
 
 export async function probeForkSource(

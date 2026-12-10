@@ -5,6 +5,7 @@ The locally built fork app (`/Applications/T3 Code (Fork).app`) keeps itself up 
 ## How it works
 
 - The app compares the commit it was built from with the tip of the `tsah/fork` branch in `~/dev/t3code-fork` (or `HEAD` if that branch does not exist). It checks at startup and every 10 minutes. Set `T3CODE_FORK_SOURCE_DIR` to use another checkout.
+- Each check first fetches `tsah/fork` from `origin`. When `origin`'s copy is ahead of your local branch, that is what gets built, so a checkout that only follows the fork updates without you pulling. Your local branch wins when it has commits `origin` lacks. Offline, the last fetched copy counts.
 - It only offers an update when the branch moved forward from the running build. A checkout that went back or to another line of work offers nothing.
 - Builds run from a separate clean checkout at `~/dev/t3code-fork-home/build-worktree`, at low priority. Uncommitted changes in your own checkout are never built and never touched. Only committed work on `tsah/fork` ships.
 - The build log is `~/dev/t3code-fork-home/selfupdate.log`. Finished builds go to `~/dev/t3code-fork-home/selfupdate-build`, so a build finished before a restart is still offered after it.

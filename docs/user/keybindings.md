@@ -42,7 +42,11 @@ Remap under **Copy Link or Thread** and **Copy Number** in **Settings → Keybin
 
 ## Annotate replies
 
-`mod+y` (`thread.annotate`) opens keyboard annotation mode on the last assistant reply. See [Annotate replies](./annotate.md).
+`mod+y` (`thread.annotate`) opens keyboard annotation mode on the last assistant reply (fork-only). See [Annotate replies](./annotate.md).
+
+## Thread lineage
+
+`mod+k` (`lineage.toggle`) opens the full-screen thread lineage view (fork-only). The fork moves the command palette (`commandPalette.toggle`) to `mod+shift+y`. See [Thread lineage](./lineage-view.md).
 
 ## Inbox
 
@@ -90,7 +94,7 @@ The last matching rule in `keybindings.json` wins, even across different command
 
 ## Commands with special behavior
 
-- `thread.stop`: Interrupts the running turn. Default `Esc` while the composer is focused; an open menu, popup, or dialog takes Esc first.
+- `thread.stop`: Interrupts the running turn. Default `Esc` while the composer is focused (fork-only; unbound upstream); an open menu, popup, or dialog takes Esc first. See [Escape stops the turn](./escape-stops-turn.md).
 - `thread.regenerateTitle`: Regenerates the focused thread's title (unbound by default).
 - `thread.undo` (`mod+z`): Undoes recent sidebar actions (unpin, settle, snooze, archive, discard draft) within 5 seconds, including consecutive actions of the same kind.
 - `navigation.back` (`mod+[`) / `navigation.forward` (`mod+]`): Moves through visited pages.
