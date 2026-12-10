@@ -329,7 +329,7 @@ describe("answerMessageText with a reply place", () => {
       "Why?\n\nThe user will read your answer in this thread. Answer here; post no new card.",
     );
     expect(text("card")).toContain(
-      "The user is not following this thread. Do what their comment asks (rework, dig, fix), then post a new card under the same dedupeKey with the result.",
+      "The user is not following this thread. Do what the comment asks (rework, dig, fix), then post the result on a new card (same dedupeKey).",
     );
     expect(text(null)).toBe("[T3 Inbox] Merge PR 42?: comment\n\nWhy?\n\n(Inbox card ibx_1)");
   });

@@ -367,7 +367,7 @@ export const answerMessageText = (input: {
     } else if (input.replyIn === "card") {
       lines.push(
         "",
-        "The user is not following this thread. Do what their comment asks (rework, dig, fix), then post a new card under the same dedupeKey with the result.",
+        "The user is not following this thread. Do what the comment asks (rework, dig, fix), then post the result on a new card (same dedupeKey).",
       );
     }
   }
