@@ -169,7 +169,7 @@ export const asksDismissReason = (item: ForkInboxItem): boolean =>
   item.status === "open" && item.kind !== "info";
 
 /**
- * A key in the open dismiss-reason menu: 1–4 pick a reason, Esc dismisses without one (the user
+ * A key in the open dismiss-reason menu: 1–4 pick a reason, Enter or Esc dismisses without one (the user
  * is never held up), `d` closes the menu and keeps the card.
  */
 export function dismissMenuKey(
@@ -179,7 +179,7 @@ export function dismissMenuKey(
   | { readonly type: "noReason" }
   | { readonly type: "cancel" }
   | null {
-  if (key === "Escape") return { type: "noReason" };
+  if (key === "Escape" || key === "Enter") return { type: "noReason" };
   if (key === "d") return { type: "cancel" };
   const reason = /^[1-9]$/.test(key) ? DISMISS_REASONS[Number(key) - 1] : undefined;
   return reason === undefined ? null : { type: "reason", reason };

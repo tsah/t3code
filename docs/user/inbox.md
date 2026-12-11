@@ -62,7 +62,7 @@ Cards are never deleted. `t3 inbox history` lists every card on this machine, an
   - `answeredAfterSeconds`: from posting to closing; null while open.
   - `matchedRecommendation`: whether the option you picked was the one recommended; null without both.
 
-Dismissing a card (`d` or **Dismiss**) asks why: `1` already handled, `2` stale, `3` not relevant, `4` wrong context. After a reason you can type a one-line note; `Enter` dismisses. `Esc` dismisses without a reason (or, in the note, without a note), and `d` again keeps the card. Info cards (**Got it**, **Read**) close without asking.
+Dismissing a card (`d` or **Dismiss**) asks why: `1` already handled, `2` stale, `3` not relevant, `4` wrong context. Press `Enter` on **No reason** to dismiss immediately. After a reason you can type a one-line note; `Enter` dismisses. `Esc` dismisses without a reason (or, in the note, without a note), and `d` again keeps the card. Info cards (**Got it**, **Read**) close without asking.
 
 Agents read the same history with `t3_inbox_list` and `since`/`until`; a thread sees only its own cards.
 

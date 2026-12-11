@@ -427,7 +427,7 @@ function CardDetail({
         </ul>
       ) : null}
 
-      {answerable ? (
+      {open && dismissMenu !== null ? null : answerable ? (
         <section className="flex flex-col gap-3">
           {item.options.length > 0 ? (
             <div className="flex flex-wrap gap-2">
@@ -585,6 +585,7 @@ function CardDetail({
                 variant="ghost-muted"
                 size="sm"
                 disabled={busy}
+                autoFocus
                 onClick={() => onDismissFinish(false)}
               >
                 <T>No reason</T>
@@ -1081,14 +1082,16 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
       !event.metaKey &&
       !event.ctrlKey
     ) {
+      // Let Enter activate a focused reason or Cancel, never the card's previous answer.
+      if (event.key === "Enter" && target.closest("button")) return;
       const menu = dismissMenuKey(event.key);
       if (menu !== null) {
         event.preventDefault();
         if (menu.type === "cancel") cancelDismiss();
         else if (menu.type === "noReason") finishDismiss(focused, false);
         else setDismissMenu({ key: entryKey(focused), reason: menu.reason });
-        return;
       }
+      return;
     }
     if (
       focused !== null &&

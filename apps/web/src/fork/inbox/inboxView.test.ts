@@ -201,6 +201,7 @@ describe("dismiss reasons", () => {
     expect(dismissMenuKey("3")).toEqual({ type: "reason", reason: "not-relevant" });
     expect(dismissMenuKey("4")).toEqual({ type: "reason", reason: "wrong-context" });
     expect(dismissMenuKey("5")).toBeNull();
+    expect(dismissMenuKey("Enter")).toEqual({ type: "noReason" });
     expect(dismissMenuKey("Escape")).toEqual({ type: "noReason" });
     expect(dismissMenuKey("d")).toEqual({ type: "cancel" });
     expect(dismissMenuKey("j")).toBeNull();
