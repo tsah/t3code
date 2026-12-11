@@ -27,6 +27,10 @@ import {
 } from "./thread.ts";
 
 const ItemResult = Schema.Struct({ item: ForkInboxItem });
+const PostResult = Schema.Struct({
+  item: ForkInboxItem,
+  suppressed: Schema.optional(Schema.Boolean),
+});
 
 /** `t3 inbox wait` ended without an answer; the exit code says how. */
 export class InboxWaitEndedError extends Schema.TaggedError<InboxWaitEndedError>()(
@@ -228,6 +232,16 @@ const postCommand = Command.make("post", {
     ),
     Flag.atLeast(0),
   ),
+  subject: Flag.String("subject").pipe(
+    Flag.withDescription(
+      "What the card is about, besides --about-thread, PR and Linear links: pr:owner/repo#12, ticket:ABC-12, or your own. An open card of the same category with a shared subject is updated instead. Repeat for more.",
+    ),
+    Flag.atLeast(0),
+  ),
+  subjectVersion: optionalString(
+    "subject-version",
+    "The subject's version, such as a PR head commit. A card the user closed on an older version does not block this one.",
+  ),
   expiresIn: Flag.Int("expires-in").pipe(
     Flag.withDescription("Seconds until the card expires by itself."),
     Flag.optional,
@@ -235,7 +249,7 @@ const postCommand = Command.make("post", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Post a card to the user's Inbox. Prints its id (or the card, with --json).",
+    "Post a card to the user's Inbox. Prints its id (or the card, with --json). If the user closed a card of the same category and subject in the last 7 days, nothing is posted: prints that card's id, says so on stderr, and exits 0 (--json adds \"suppressed\": true).",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -275,6 +289,11 @@ const postCommand = Command.make("post", {
         }),
         ...(flags.holdsUp.length === 0 ? {} : { holdsUp: flags.holdsUp }),
         ...(flags.aboutThread.length === 0 ? {} : { aboutThreads: flags.aboutThread }),
+        ...(flags.subject.length === 0 ? {} : { subjects: flags.subject }),
+        ...Option.match(flags.subjectVersion, {
+          onNone: () => ({}),
+          onSome: (subjectVersion) => ({ subjectVersion }),
+        }),
         ...(Option.isNone(flags.expiresIn)
           ? {}
           : { expiresAt: expiryFrom(flags.expiresIn, nowMs) }),
@@ -282,8 +301,20 @@ const postCommand = Command.make("post", {
       };
       yield* withThreadTools({ ...flags, clientLabel: "t3 inbox cli" }, (tools) =>
         tools
-          .call("t3_inbox_post", args, ItemResult)
-          .pipe(Effect.flatMap(({ item }) => printItem(item, flags.json))),
+          .call("t3_inbox_post", args, PostResult)
+          .pipe(
+            Effect.flatMap(({ item, suppressed }) =>
+              suppressed === true
+                ? Console.error(
+                    `suppressed: ${item.id} closed ${item.resolution?.resolvedAt ?? "recently"} by the user (same subject)`,
+                  ).pipe(
+                    Effect.andThen(
+                      flags.json ? printJson({ ...item, suppressed: true }) : Console.log(item.id),
+                    ),
+                  )
+                : printItem(item, flags.json),
+            ),
+          ),
       );
     }).pipe(reportThreadErrors),
   ),

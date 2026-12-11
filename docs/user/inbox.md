@@ -66,6 +66,27 @@ Dismissing a card (`d` or **Dismiss**) asks why: `1` already handled, `2` stale,
 
 Agents read the same history with `t3_inbox_list` and `since`/`until`; a thread sees only its own cards.
 
+## Same subject, one card
+
+Agents name their cards' `dedupeKey` in different ways, so the server also decides by what a card is about. When a card is posted or updated, the server reads its **subjects**:
+
+- `thread:<id>` for each thread in `--about-thread` (`aboutThreads`). The posting thread and the answer thread do not count: a manager posts many unrelated cards from one thread.
+- `pr:<owner>/<repo>#<n>` for each GitHub pull request link (`https://github.com/o/r/pull/12`, with or without `/files` or `#...`; owner and repo in lower case).
+- `ticket:<KEY-123>` for each Linear issue link (`https://linear.app/<team>/issue/TWE-123/...`) and each ticket key in `area` or `task`.
+- Any you add with `--subject <s>` (repeatable; `subjects` over MCP). `pr:` and `ticket:` subjects and PR or Linear URLs are written the same way as above.
+
+The card shows them in `subjects`. A card with none matches only by `dedupeKey`.
+
+When a card is posted:
+
+1. An open card with the same `dedupeKey` is updated, as always.
+2. Else, an open card of the same category that shares a subject is updated instead (same id back, `history.updates` +1), even under another key.
+3. Else, if **you** closed a card of the same category on a shared subject (answered, skipped or dismissed it) less than 7 days ago, the post is **suppressed**: nothing is stored and nothing notifies. Cards closed by their poster, by expiry, by settling a thread or by a newer card never block.
+
+`--subject-version <v>` (`subjectVersion`) names the version the card is about, such as a PR's head commit. A card closed on one version does not block a post that names another; a post with no version is blocked by any.
+
+A suppressed post tells the poster: `t3_inbox_post` returns the closed card as `item` with `suppressed: true`; `t3 inbox post` prints that card's id, writes `suppressed: <id> closed <when> by the user (same subject)` to stderr and exits 0 (`--json` adds `"suppressed": true`). `t3 inbox wait` on that id reports how the card closed. A thread may read a closed card another thread posted with `t3_inbox_get`, without its sign-in details.
+
 ## Annotate a card
 
 `a` (or **Annotate**) opens the card's text in [annotation mode](annotate.md): quote passages and add a note to each. Any open card whose answer goes to a thread can be annotated.
@@ -89,7 +110,7 @@ Every command takes `--base-dir` like other `t3` commands and talks to the runni
 
 | Command                 | Does                                                                                                                                                                                                                                                                                                           |
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `t3 inbox post`         | Post a card. Prints its id (`--json` prints the card).                                                                                                                                                                                                                                                         |
+| `t3 inbox post`         | Post a card. Prints its id (`--json` prints the card). A suppressed post prints the blocking card's id.                                                                                                                                                                                                        |
 | `t3 inbox get <id>`     | Print the card as JSON.                                                                                                                                                                                                                                                                                        |
 | `t3 inbox list`         | Every card on this machine: open ones and those closed in the last day. `--open` for open ones only (snoozed included), `--thread <id>` for cards posted from, answering to, or about that thread, `--json` for the full cards. Run it before settling a thread so you don't dismiss someone else's open card. |
 | `t3 inbox history`      | Every card ever posted here, oldest first; `--since`, `--until`, `--json`. See [History](#history).                                                                                                                                                                                                            |
@@ -111,6 +132,7 @@ Every command takes `--base-dir` like other `t3` commands and talks to the runni
 - `--supersedes <card id>`: closes that card as superseded.
 - `--holds-up <thing>` (repeatable): what waits on this card. Cards holding up more sort first.
 - `--about-thread <thread id>` (repeatable): a thread the card is about, such as the worker a manager posts for. Settling it closes the card.
+- `--subject <s>` (repeatable) and `--subject-version <v>`: see [Same subject, one card](#same-subject-one-card).
 - `--expires-in <seconds>`: the card expires by itself.
 
 `wait` exit codes:

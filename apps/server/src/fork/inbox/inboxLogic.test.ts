@@ -11,6 +11,7 @@ import {
   answerMessageText,
   applyUpdate,
   cardFromPost,
+  cardSubjects,
   compareEntries,
   historyBound,
   historyRow,
@@ -404,5 +405,76 @@ describe("history", () => {
     expect(as("resolved", "poster")).toBe("poster");
     expect(as("superseded", "poster")).toBe("superseded");
     expect(as("expired", "server")).toBe("expired");
+  });
+});
+
+describe("cardSubjects", () => {
+  const subjects = (input: Partial<Parameters<typeof cardSubjects>[0]>) =>
+    cardSubjects({ aboutThreadIds: [], links: [], area: null, task: null, explicit: [], ...input });
+
+  it("reads threads, GitHub PRs and Linear issues", () => {
+    expect(
+      subjects({
+        aboutThreadIds: ["t1", "t1"],
+        links: [
+          { url: "https://github.com/Acme/App/pull/12" },
+          { url: "https://github.com/acme/app/pull/12/files#diff-1" },
+          { url: "https://www.github.com/acme/other/pull/3?w=1" },
+          { url: "https://github.com/acme/app/issues/9" },
+          { url: "https://linear.app/acme/issue/twe-123/fix-the-thing" },
+        ],
+      }),
+    ).toEqual(["thread:t1", "pr:acme/app#12", "pr:acme/other#3", "ticket:TWE-123"]);
+  });
+
+  it("reads ticket keys in area and task, skipping standards", () => {
+    expect(subjects({ area: "Billing", task: "Finish ABC-7 with SHA-256 and UTF-8" })).toEqual([
+      "ticket:ABC-7",
+    ]);
+  });
+
+  it("normalizes explicit subjects", () => {
+    expect(
+      subjects({
+        explicit: [
+          " pr:Acme/App#12 ",
+          "https://github.com/ACME/app/pull/12",
+          "ticket:twe-5",
+          "https://linear.app/acme/issue/TWE-5",
+          "release 1.2",
+        ],
+      }),
+    ).toEqual(["pr:acme/app#12", "ticket:TWE-5", "release 1.2"]);
+  });
+
+  it("a post and an update fill subjects; a repost keeps the old ones", () => {
+    const fromPost = cardFromPost({
+      id: "ibx_2",
+      post: {
+        kind: "info",
+        title: "FYI",
+        aboutThreads: [worker],
+        subjects: ["ticket:abc-1"],
+        subjectVersion: "v2",
+      },
+      sourceThreadId: null,
+      answerToThreadId: null,
+      now: at,
+    });
+    expect(fromPost.subjects).toEqual([`thread:${worker}`, "ticket:ABC-1"]);
+    expect(fromPost.subjectVersion).toBe("v2");
+    const updated = applyUpdate(
+      fromPost,
+      { id: fromPost.id, links: [{ label: "PR", url: "https://github.com/a/b/pull/1" }] },
+      at,
+    );
+    expect(updated.subjects).toEqual([`thread:${worker}`, "ticket:ABC-1", "pr:a/b#1"]);
+    const reposted = repostOnto(
+      updated,
+      { ...fromPost, subjects: ["x"], subjectVersion: null },
+      at,
+    );
+    expect(reposted.subjects).toEqual([`thread:${worker}`, "ticket:ABC-1", "pr:a/b#1", "x"]);
+    expect(reposted.subjectVersion).toBe("v2");
   });
 });

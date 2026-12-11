@@ -230,6 +230,15 @@ export const ForkInboxItem = Schema.Struct({
   holdsUp: Schema.Array(Schema.String),
   /** Other threads the card is about (such as the worker a manager posts for). */
   aboutThreadIds: Schema.Array(ThreadId).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  /**
+   * What the card is about, set by the server: `thread:<id>`, `pr:<owner>/<repo>#<n>`,
+   * `ticket:<KEY-1>`, or the poster's own. Cards of one category sharing one are the same card.
+   */
+  subjects: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  /** The version of the subject the card is about, such as a PR head commit. */
+  subjectVersion: Schema.NullOr(Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   expiresAt: Schema.NullOr(IsoDateTime),
   /** The user put the card away until then; it stays open. Past times mean it is back. */
   snoozedUntil: Schema.NullOr(IsoDateTime).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -285,6 +294,10 @@ export const ForkInboxPostInput = Schema.Struct({
   holdsUp: Schema.optional(Schema.Array(Schema.String)),
   /** Threads the card is about besides the poster and answer thread. */
   aboutThreads: Schema.optional(Schema.Array(ThreadId)),
+  /** Subjects besides those read from aboutThreads, links, area and task. */
+  subjects: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  /** A new version (such as a PR head commit) is not blocked by an answer to an older one. */
+  subjectVersion: Schema.optional(TrimmedNonEmptyString),
   expiresAt: Schema.optional(IsoDateTime),
 });
 export type ForkInboxPostInput = typeof ForkInboxPostInput.Type;
@@ -303,6 +316,9 @@ export const ForkInboxUpdateInput = Schema.Struct({
   links: Schema.optional(Schema.Array(ForkInboxLink)),
   login: Schema.optional(Schema.NullOr(ForkInboxLogin)),
   holdsUp: Schema.optional(Schema.Array(Schema.String)),
+  /** Added to the card's subjects. */
+  subjects: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  subjectVersion: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   expiresAt: Schema.optional(Schema.NullOr(IsoDateTime)),
 });
 export type ForkInboxUpdateInput = typeof ForkInboxUpdateInput.Type;

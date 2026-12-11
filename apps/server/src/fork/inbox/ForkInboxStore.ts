@@ -23,12 +23,15 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import {
   applyUpdate,
+  blocksPost,
   cardFromPost,
   CLOSED_VISIBLE_MS,
   InboxInputError,
   isExpired,
   isoAt,
   repostOnto,
+  sameSubject,
+  SUBJECT_BLOCK_MS,
 } from "./inboxLogic.ts";
 
 export class ForkInboxStoreError extends Schema.TaggedError<ForkInboxStoreError>()(
@@ -63,7 +66,11 @@ type InputError = ForkInboxInputError;
 export class ForkInboxStore extends Context.Service<
   ForkInboxStore,
   {
-    /** Posts a card, or updates the open card with the same dedupe key. */
+    /**
+     * Posts a card, or updates the open card with the same dedupe key or, failing that, the same
+     * category and a shared subject. Returns a closed card when one the user closed on that
+     * subject blocks the post: then nothing is stored.
+     */
     readonly post: (input: {
       readonly post: ForkInboxPostInput;
       readonly sourceThreadId: ThreadId | null;
@@ -258,6 +265,17 @@ const make = Effect.gen(function* () {
     });
   });
 
+  // Most recently changed first, so a match lands on the newest card.
+  const openRows = sql<{ readonly data: string }>`
+    SELECT data FROM fork_inbox_items WHERE status = 'open' ORDER BY updated_at DESC
+  `.pipe(Effect.mapError(storeError), Effect.flatMap(rowsToItems));
+  const closedSince = (since: string) =>
+    sql<{ readonly data: string }>`
+      SELECT data FROM fork_inbox_items
+      WHERE status != 'open' AND updated_at >= ${since}
+      ORDER BY updated_at DESC
+    `.pipe(Effect.mapError(storeError), Effect.flatMap(rowsToItems));
+
   const post: ForkInboxStore["Service"]["post"] = (input) =>
     writes
       .withPermits(1)(
@@ -281,6 +299,20 @@ const make = Effect.gen(function* () {
           `.pipe(Effect.mapError(storeError));
             const existing = (yield* rowsToItems(rows))[0];
             if (existing !== undefined) item = repostOnto(existing, fresh, at);
+          }
+          if (item === fresh && fresh.subjects.length > 0) {
+            const nowMs = yield* Clock.currentTimeMillis;
+            const open = (yield* openRows).find(
+              (candidate) => !isExpired(candidate, nowMs) && sameSubject(candidate, fresh),
+            );
+            if (open !== undefined) {
+              item = repostOnto(open, fresh, at);
+            } else {
+              const blocking = (yield* closedSince(isoAt(nowMs - SUBJECT_BLOCK_MS))).find(
+                (candidate) => blocksPost(candidate, fresh, nowMs),
+              );
+              if (blocking !== undefined) return blocking;
+            }
           }
           yield* write(item);
           if (item.supersedes !== null) yield* supersede(item.supersedes, item.id, at);

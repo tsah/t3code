@@ -413,3 +413,100 @@ it.effect("history returns every card created in the window, any status, oldest 
     expect(first.history).toEqual({ updates: 0, snoozes: 0 });
   }).pipe(Effect.provide(freshStore())),
 );
+
+const closeAs = (
+  store: ForkInboxStore["Service"],
+  id: string,
+  closedBy: "user" | "poster",
+  resolvedAt: string,
+) =>
+  store.close({
+    id,
+    status: closedBy === "user" ? "dismissed" : "resolved",
+    resolution: {
+      optionId: null,
+      optionLabel: null,
+      comment: null,
+      by: closedBy,
+      resolvedAt,
+      delivery: "none",
+      replyIn: null,
+      closedBy,
+      dismissReason: null,
+      dismissNote: null,
+    },
+  });
+
+const prLink = { label: "PR", url: "https://github.com/Acme/App/pull/12/files" };
+
+it.effect("an open card of the same category and subject takes a repost under another key", () =>
+  Effect.gen(function* () {
+    const store = yield* ForkInboxStore;
+    const post = (extra: object) =>
+      store.post({
+        post: { ...decision, ...extra },
+        sourceThreadId: worker,
+        answerToThreadId: worker,
+      });
+    const first = yield* post({ dedupeKey: "a", links: [prLink] });
+    expect(first.subjects).toEqual(["pr:acme/app#12"]);
+    const again = yield* post({ dedupeKey: "b", subjects: ["pr:ACME/app#12"] });
+    expect(again.id).toBe(first.id);
+    expect(again.history.updates).toBe(1);
+    const info = yield* store.post({
+      post: { kind: "info", title: "PR 12 merged", links: [prLink] },
+      sourceThreadId: worker,
+      answerToThreadId: worker,
+    });
+    expect(info.id).not.toBe(first.id);
+    const plain = yield* post({ dedupeKey: "c" });
+    expect(plain.id).not.toBe(first.id);
+    expect(plain.subjects).toEqual([]);
+  }).pipe(Effect.provide(freshStore())),
+);
+
+it.effect("a card the user closed blocks its subject for 7 days, unless the version is new", () =>
+  Effect.gen(function* () {
+    const store = yield* ForkInboxStore;
+    const post = (extra: object) =>
+      store.post({
+        post: { ...decision, links: [prLink], ...extra },
+        sourceThreadId: worker,
+        answerToThreadId: worker,
+      });
+    // Tests run on a test clock that starts at the epoch.
+    const first = yield* post({ dedupeKey: "a", subjectVersion: "abc" });
+    yield* closeAs(store, first.id, "user", "1970-01-01T00:00:00.000Z");
+    const blocked = yield* post({ dedupeKey: "b" });
+    expect(blocked.id).toBe(first.id);
+    expect(blocked.status).toBe("dismissed");
+    expect((yield* post({ subjectVersion: "abc" })).id).toBe(first.id);
+    expect((yield* store.list).filter((item) => item.status === "open")).toEqual([]);
+
+    const newer = yield* post({ subjectVersion: "def" });
+    expect(newer.id).not.toBe(first.id);
+    expect(newer.status).toBe("open");
+    yield* closeAs(store, newer.id, "poster", "1970-01-01T00:00:00.000Z");
+    yield* TestClock.adjust("7 days");
+    const later = yield* post({});
+    expect(later.status).toBe("open");
+    expect([first.id, newer.id]).not.toContain(later.id);
+  }).pipe(Effect.provide(freshStore())),
+);
+
+it.effect("a card its poster closed blocks nothing", () =>
+  Effect.gen(function* () {
+    const store = yield* ForkInboxStore;
+    const post = () =>
+      store.post({
+        post: { ...decision, links: [prLink] },
+        sourceThreadId: worker,
+        answerToThreadId: worker,
+      });
+    const first = yield* post();
+    yield* closeAs(store, first.id, "poster", "1970-01-01T00:00:00.000Z");
+    const second = yield* post();
+    expect(second.id).not.toBe(first.id);
+    expect(second.status).toBe("open");
+  }).pipe(Effect.provide(freshStore())),
+);

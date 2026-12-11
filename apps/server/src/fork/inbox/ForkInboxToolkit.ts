@@ -48,7 +48,7 @@ const OptionParam = Schema.Struct({
 const InboxPostTool = Tool.make("t3_inbox_post", {
   ...shared,
   description:
-    "Post a card to the user's Inbox for something only the user can decide or do. kind: decision (pick an option), question, login (sign-in link and code), info (FYI). category sets its place and push: report (a status report, sorted first; a repost under its dedupeKey replaces it and pushes again), login, merge, alert push at once; design, decision push in a batch at most every 30 min; info never (default from kind). The user's pick comes back to `answerTo` (default: this thread) as the user's own message: `[T3 Inbox] <title>: <option label>`, their comment, the card's content when `answerTo` did not post it, then `(Inbox card <id> · option: <id>)`. An open card with the same `dedupeKey` is updated instead. Returns the card; check it later with t3_inbox_get.",
+    "Post a card to the user's Inbox for something only the user can decide or do. kind: decision (pick an option), question, login (sign-in link and code), info (FYI). category sets its place and push: report (a status report, sorted first; a repost under its dedupeKey replaces it and pushes again), login, merge, alert push at once; design, decision push in a batch at most every 30 min; info never (default from kind). The user's pick comes back to `answerTo` (default: this thread) as the user's own message: `[T3 Inbox] <title>: <option label>`, their comment, the card's content when `answerTo` did not post it, then `(Inbox card <id> · option: <id>)`. An open card with the same `dedupeKey`, or category and a shared subject (aboutThreads, PR/Linear links, ticket keys, `subjects`), is updated instead; if the user closed one in the last 7 days, nothing is posted and that card returns with `suppressed: true`. Returns the card; check it later with t3_inbox_get.",
   parameters: Schema.Struct({
     kind: ForkInboxPostInput.fields.kind,
     category: ForkInboxPostInput.fields.category,
@@ -88,12 +88,21 @@ const InboxPostTool = Tool.make("t3_inbox_post", {
       description:
         "Threads on this environment the card is about (e.g. the worker you post for). When the user settles, archives or deletes any of them, or the poster or answer thread, the card closes.",
     }),
+    subjects: Schema.optional(Schema.Array(TrimmedNonEmptyString)).annotate({
+      description: "E.g. pr:owner/repo#12, ticket:ABC-12.",
+    }),
+    subjectVersion: Schema.optional(TrimmedNonEmptyString).annotate({
+      description: "E.g. a PR head commit; a new one is not suppressed.",
+    }),
     expiresAt: Schema.optional(Schema.String).annotate({ description: "ISO date-time." }),
     postedFrom: Schema.optional(ThreadId).annotate({
       description: "For scripts outside a thread: the thread they run for. Ignored from a thread.",
     }),
   }),
-  success: Schema.Struct({ item: ForkInboxItem }),
+  success: Schema.Struct({
+    item: ForkInboxItem,
+    suppressed: Schema.optional(Schema.Literal(true)),
+  }),
 })
   .annotate(Tool.Title, "Post an Inbox card")
   .annotate(Tool.Destructive, false);
@@ -182,14 +191,22 @@ const caller = McpInvocationContext.McpInvocationContext.pipe(
 const mine = (item: ForkInboxItem, threadId: ThreadId | null) =>
   threadId === null || item.sourceThreadId === threadId || item.answerToThreadId === threadId;
 
-const ownedItem = Effect.fn("ForkInboxToolkit.ownedItem")(function* (id: string) {
+/** Another thread's card, as a post it blocked or a read may show it: without its sign-in. */
+const shown = (item: ForkInboxItem, threadId: ThreadId | null): ForkInboxItem =>
+  mine(item, threadId) ? item : { ...item, login: null };
+
+const ownedItem = Effect.fn("ForkInboxToolkit.ownedItem")(function* (
+  id: string,
+  readClosed = false,
+) {
   const who = yield* caller;
   const inbox = yield* store;
   const item = yield* inbox.get(id).pipe(Effect.mapError(fromStore));
-  if (item === null || !mine(item, who.threadId)) {
+  // A closed card may have blocked this thread's post on the same subject, so it may read it.
+  if (item === null || !(mine(item, who.threadId) || (readClosed && item.status !== "open"))) {
     return yield* fail("task_not_found", `No Inbox card ${id} for this thread.`);
   }
-  return item;
+  return shown(item, who.threadId);
 });
 
 const existingThread = Effect.fn("ForkInboxToolkit.existingThread")(function* (threadId: ThreadId) {
@@ -218,7 +235,10 @@ export const layer = McpToolAccess.toLayer(ForkInboxToolkit, {
       const item = yield* inbox
         .post({ post, sourceThreadId: source, answerToThreadId })
         .pipe(Effect.mapError(fromStore));
-      return { item };
+      // A closed card back means one the user closed on this subject blocked the post.
+      return item.status === "open"
+        ? { item }
+        : { item: shown(item, who.threadId), suppressed: true as const };
     }),
   ),
   t3_inbox_update: McpToolAccess.writesWithCapability((input) =>
@@ -255,7 +275,7 @@ export const layer = McpToolAccess.toLayer(ForkInboxToolkit, {
     }),
   ),
   t3_inbox_get: McpToolAccess.reads((input) =>
-    ownedItem(input.id).pipe(Effect.map((item) => ({ item }))),
+    ownedItem(input.id, true).pipe(Effect.map((item) => ({ item }))),
   ),
   t3_inbox_list: McpToolAccess.reads((input) =>
     Effect.gen(function* () {

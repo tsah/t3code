@@ -168,6 +168,77 @@ const structure = (input: {
   return { title: `${area}: ${task}`, area, task, risk };
 };
 
+/** A card answered or dismissed by the user blocks new cards on its subject this long. */
+export const SUBJECT_BLOCK_MS = 7 * 24 * 60 * 60 * 1000;
+
+const PR_URL = /^https?:\/\/(?:www\.)?github\.com\/([^/\s?#]+)\/([^/\s?#]+)\/pull\/(\d+)/i;
+const LINEAR_URL = /^https?:\/\/linear\.app\/[^/\s]+\/issue\/([a-z][a-z0-9]{1,9}-\d+)/i;
+const TICKET_KEY = /\b([A-Z][A-Z0-9]{1,9})-\d+\b/g;
+const PR_SUBJECT = /^pr:([^/\s]+)\/([^#\s]+)#(\d+)$/i;
+const TICKET_SUBJECT = /^ticket:([a-z][a-z0-9]{1,9}-\d+)$/i;
+
+const subjectOfUrl = (url: string): string | null => {
+  const pr = PR_URL.exec(url.trim());
+  if (pr !== null) return `pr:${pr[1]!.toLowerCase()}/${pr[2]!.toLowerCase()}#${pr[3]}`;
+  const ticket = LINEAR_URL.exec(url.trim());
+  return ticket === null ? null : `ticket:${ticket[1]!.toUpperCase()}`;
+};
+
+const ticketsIn = (text: string | null): ReadonlyArray<string> =>
+  text === null
+    ? []
+    : [...text.matchAll(TICKET_KEY)]
+        .filter((match) => !NOT_TICKETS.has(match[1]!))
+        .map((match) => `ticket:${match[0]}`);
+
+/** A poster's subject in its usual form: a PR or Linear URL becomes its subject. */
+const normalizeSubject = (raw: string): string => {
+  const value = raw.trim();
+  const fromUrl = subjectOfUrl(value);
+  if (fromUrl !== null) return fromUrl;
+  const pr = PR_SUBJECT.exec(value);
+  if (pr !== null) return `pr:${pr[1]!.toLowerCase()}/${pr[2]!.toLowerCase()}#${pr[3]}`;
+  const ticket = TICKET_SUBJECT.exec(value);
+  return ticket === null ? value : `ticket:${ticket[1]!.toUpperCase()}`;
+};
+
+/**
+ * What a card is about: the threads it names in aboutThreadIds, the GitHub PRs and Linear issues
+ * in its links, ticket keys in its area and task, and the poster's own subjects.
+ */
+export const cardSubjects = (input: {
+  readonly aboutThreadIds: ReadonlyArray<string>;
+  readonly links: ReadonlyArray<{ readonly url: string }>;
+  readonly area: string | null;
+  readonly task: string | null;
+  readonly explicit: ReadonlyArray<string>;
+}): ReadonlyArray<string> => [
+  ...new Set([
+    ...input.aboutThreadIds.map((id) => `thread:${id}`),
+    ...input.links.flatMap((link) => subjectOfUrl(link.url) ?? []),
+    ...ticketsIn(input.area),
+    ...ticketsIn(input.task),
+    ...input.explicit.map(normalizeSubject).filter((subject) => subject !== ""),
+  ]),
+];
+
+/** Two cards of one category that share a subject. Cards without subjects match nothing. */
+export const sameSubject = (a: ForkInboxItem, b: ForkInboxItem): boolean =>
+  forkInboxCategoryOf(a) === forkInboxCategoryOf(b) &&
+  a.subjects.some((subject) => b.subjects.includes(subject));
+
+/**
+ * Whether a closed card keeps `fresh` from being posted: the user closed it less than
+ * `SUBJECT_BLOCK_MS` ago, it is about the same subject, and `fresh` names no other version.
+ */
+export const blocksPost = (closed: ForkInboxItem, fresh: ForkInboxItem, nowMs: number): boolean =>
+  closed.status !== "open" &&
+  closed.resolution !== null &&
+  forkInboxClosedByOf(closed) === "user" &&
+  nowMs - Date.parse(closed.resolution.resolvedAt) < SUBJECT_BLOCK_MS &&
+  (fresh.subjectVersion === null || fresh.subjectVersion === closed.subjectVersion) &&
+  sameSubject(closed, fresh);
+
 /** A new card from a post. `answerTo` is already resolved to a thread or null. */
 export const cardFromPost = (input: {
   readonly id: string;
@@ -211,6 +282,14 @@ export const cardFromPost = (input: {
     supersedes: post.supersedes ?? null,
     holdsUp: post.holdsUp ?? [],
     aboutThreadIds: [...new Set(post.aboutThreads ?? [])],
+    subjects: cardSubjects({
+      aboutThreadIds: post.aboutThreads ?? [],
+      links: post.links ?? [],
+      area: shaped.area,
+      task: shaped.task,
+      explicit: post.subjects ?? [],
+    }),
+    subjectVersion: post.subjectVersion ?? null,
     expiresAt,
     snoozedUntil: null,
     lastTap: null,
@@ -237,6 +316,10 @@ export const repostOnto = (
         snoozedUntil: existing.snoozedUntil,
         lastTap: existing.lastTap,
         history: { ...existing.history, updates: existing.history.updates + 1 },
+        // A card found by its subject keeps its key, so a repost under either finds it.
+        dedupeKey: fresh.dedupeKey ?? existing.dedupeKey,
+        subjects: [...new Set([...existing.subjects, ...fresh.subjects])],
+        subjectVersion: fresh.subjectVersion ?? existing.subjectVersion,
         // A repost naming the card it lands on replaces nothing: the card keeps what it replaced.
         supersedes: fresh.supersedes === existing.id ? existing.supersedes : fresh.supersedes,
         createdAt: existing.createdAt,
@@ -277,6 +360,7 @@ export const applyUpdate = (
           ? { title: item.title, area: null, task: null, risk: null }
           : null,
   });
+  const links = update.links ?? item.links;
   return {
     ...item,
     ...shaped,
@@ -284,7 +368,22 @@ export const applyUpdate = (
     body: update.body ?? item.body,
     options,
     recommendation,
-    links: update.links ?? item.links,
+    links,
+    // Subjects only grow, so a card keeps matching what it matched before.
+    subjects: [
+      ...new Set([
+        ...item.subjects,
+        ...cardSubjects({
+          aboutThreadIds: item.aboutThreadIds,
+          links,
+          area: shaped.area,
+          task: shaped.task,
+          explicit: update.subjects ?? [],
+        }),
+      ]),
+    ],
+    subjectVersion:
+      update.subjectVersion === undefined ? item.subjectVersion : update.subjectVersion,
     login: update.login === undefined ? item.login : update.login,
     holdsUp: update.holdsUp ?? item.holdsUp,
     expiresAt,

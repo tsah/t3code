@@ -46,6 +46,8 @@ const item = (id: string, overrides: Partial<ForkInboxItem> = {}): ForkInboxItem
   supersedes: null,
   holdsUp: [],
   aboutThreadIds: [],
+  subjects: [],
+  subjectVersion: null,
   expiresAt: null,
   snoozedUntil: null,
   lastTap: null,
