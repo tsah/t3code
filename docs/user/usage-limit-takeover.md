@@ -21,8 +21,10 @@ Both are stored under `forkUsageTakeover` in the server's `userdata/settings.jso
 
 ## Which instance takes over
 
-- **Empty chain** (the default): every instance the server lists, in the order shown under **Settings → Providers**, starting after the one that hit the limit.
-- **Your own chain** (**Fallback order** in Settings, `chain` in settings.json): tried from the entry after the limited instance, wrapping around to the start. If the limited instance is not in the chain, it starts from the first entry. Add instances with the buttons under the list, reorder them with the arrows.
+- **Empty chain** (the default): every instance the server lists, in the order shown under **Settings → Providers**.
+- **Your own chain** (**Fallback order** in Settings, `chain` in settings.json): a priority list. Add instances with the buttons under the list, reorder them with the arrows.
+
+Either way the list is tried from the top, every time. So put every account of one provider before the next provider: when the third Claude account hits its limit, the first two are tried again before Codex.
 
 The first instance that can run is picked. An instance is skipped when it is:
 

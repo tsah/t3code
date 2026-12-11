@@ -74,8 +74,8 @@ function TakeoverSettingsSection({
         title="Fallback order"
         description={
           chain.length === 0
-            ? "Every enabled instance, in the order listed under Providers, starting after the limited one. Add instances to set your own order."
-            : "Tried from the entry after the limited instance, wrapping around. Instances that are signed out, limited, or already tried since your last message are skipped."
+            ? "Every enabled instance, tried from the top in the order listed under Providers. Add instances to set your own order."
+            : "Tried from the top, so an earlier entry with capacity always wins. Instances that are signed out, limited, or already tried since your last message are skipped."
         }
       >
         <div className="flex flex-col gap-1.5 pb-3.5">

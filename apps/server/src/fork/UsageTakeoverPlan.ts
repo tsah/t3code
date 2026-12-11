@@ -17,9 +17,9 @@ import { createModelSelection, resolveSelectableModel } from "@t3tools/shared/mo
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 
 /**
- * The instances to try after `current`, in order. An explicit chain is read from the entry after
- * `current` and wraps to its start; an empty chain means every instance the server lists, in that
- * order. `current` itself is never a candidate.
+ * The instances to try instead of `current`, in priority order: always from the top of the chain,
+ * so a higher entry with capacity wins over a lower one. An empty chain means every instance the
+ * server lists, in that order. `current` itself is never a candidate.
  */
 export function takeoverOrder(input: {
   readonly chain: ReadonlyArray<ProviderInstanceId>;
@@ -31,9 +31,7 @@ export function takeoverOrder(input: {
       input.chain.length > 0 ? input.chain : input.providers.map((entry) => entry.instanceId),
     ),
   ];
-  const index = base.indexOf(input.current);
-  const rotated = index === -1 ? base : [...base.slice(index + 1), ...base.slice(0, index)];
-  return rotated.filter((id) => id !== input.current);
+  return base.filter((id) => id !== input.current);
 }
 
 /** The same model when the instance offers it, else the instance's default, as prompt links do. */

@@ -98,20 +98,21 @@ const limited = {
 const opus = (instanceId: ProviderInstanceId) => ({ instanceId, model: "claude-opus-5-5" });
 
 describe("takeover chain", () => {
-  it("reads the chain from the entry after the limited instance and wraps to its start", () => {
+  it("reads the chain from the top, so a lower entry never wins over a higher one", () => {
     const providers = CHAIN.map((id) => provider(id));
-    expect(takeoverOrder({ chain: CHAIN, providers, current: PERSONAL })).toEqual([
-      TWEEZR,
-      CODEX,
-      CLAUDE,
-    ]);
-    // An empty chain is every instance the server lists, in its order.
-    expect(takeoverOrder({ chain: [], providers, current: TWEEZR })).toEqual([
-      CODEX,
+    // The last Claude account is limited: the other Claude accounts come before Codex.
+    expect(takeoverOrder({ chain: CHAIN, providers, current: TWEEZR })).toEqual([
       CLAUDE,
       PERSONAL,
+      CODEX,
     ]);
-    // An instance outside the chain starts it from the top.
+    // An empty chain is every instance the server lists, in its order.
+    expect(takeoverOrder({ chain: [], providers, current: PERSONAL })).toEqual([
+      CLAUDE,
+      TWEEZR,
+      CODEX,
+    ]);
+    // An instance outside the chain leaves the chain as it is.
     expect(
       takeoverOrder({ chain: [TWEEZR, CODEX], providers, current: ProviderInstanceId.make("x") }),
     ).toEqual([TWEEZR, CODEX]);
@@ -173,9 +174,9 @@ describe("takeover chain", () => {
     });
     expect(pick.target).toBeNull();
     expect(pick.skipped).toEqual([
+      { instanceId: CLAUDE, reason: "already_tried" },
       { instanceId: TWEEZR, reason: "usage_limited" },
       { instanceId: CODEX, reason: "disabled" },
-      { instanceId: CLAUDE, reason: "already_tried" },
     ]);
   });
 });
@@ -445,7 +446,7 @@ describe("ForkUsageTakeover", () => {
         yield* takeover.handle(failedEvent);
         yield* takeover.handle(yield* harness.limitLatestRun);
         yield* takeover.handle(yield* harness.limitLatestRun);
-        // Every instance in the chain is used now, and it does not wrap back to CLAUDE.
+        // Every instance in the chain is used now, and none is tried twice.
         yield* harness.limitLatestRun;
         const exhausted = yield* takeover.takeOver(OLD);
         assert(exhausted.type === "exhausted");
