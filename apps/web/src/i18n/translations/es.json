@@ -23274,6 +23274,7 @@
   "14c20bf523f02e27": "j/k scroll · h/l previous/next card · 1–9 pick · c comment · Enter send (with a comment, the reply comes in the thread, which opens) · Shift+Enter send, reply on a card · a annotate · z snooze · s skip · d dismiss · o open thread · g open login page · b card list",
   "3f5af0f132d88b14": "Questions waiting in threads",
   "d7fd5405856262ab": "Inbox",
+  "0aa9c9c177e98fc3": ["Thread groups are off on ", ["host"], ". Turn them on in Settings → Labs."],
   "92223b4334c65e45": [
     "“",
     ["title"],
@@ -23284,7 +23285,17 @@
   "47d702a2b7354de2": "A thread can only move under a thread on its own host.",
   "2cf333cbc2bd3c81": ["“", ["title"], "” is already top level."],
   "f313061f445a53d0": ["Could not move “", ["title"], "”: ", ["message"]],
+  "822a89d272e6d548": "Pick a thread, not a group heading.",
+  "c2e71d7afc9c4514": "Pick another thread to group it with.",
+  "9b856276ff1fabfb": ["“", ["title"], "” is already in that group."],
+  "6e09c5bdc2964a3a": ["“", ["title"], "” is not in a group."],
+  "8d3ea5354aa06b55": "Thread group",
+  "91b5aa1dbe5356b3": ["Press x again to take “", ["title"], "” out of its group."],
   "e46dbd27c64c2ffb": ["Press x again to make “", ["title"], "” top level."],
+  "f199a9e9567be499": "Groups",
+  "e796a2801060c28f": "Links",
+  "0bc75b6ac5174b3a": "Switch to links",
+  "061f3877eb949f33": "Switch to groups",
   "eb61a3b5f74c6a29": [
     [
       "count",
@@ -23303,8 +23314,11 @@
   "2971ca762ef9142b": "Open",
   "3ba86e8197943681": "Filter",
   "8434b78725ce9494": "Tree keys",
+  "bd8253737c100c1e": "Add to this group / none",
   "d55a5bd395648086": "Attach here / top level",
+  "f547f26338c384de": "Add to group",
   "f8ee2ec9c0154144": "Move",
+  "9f040a72bed41c57": "Remove from group",
   "87d49997b4592b2a": "Detach",
   "5023fc1cf241cfba": "Sort by recent",
   "0b61a7bfb0a3b0ef": "Sort by attention",
@@ -23314,8 +23328,19 @@
   "fd144cf7976b4753": ["Below: ", ["status"]],
   "9fe82cc5ff72fe82": "Collapse",
   "73e8b461a9d43596": "Expand",
+  "8bac40354beb74a2": "lead",
   "790c90aa4b715763": "Moving",
   "7adc8df79f61da65": "Pinned",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
   "752ddda653efc2ed": [["count"], " settled"],
   "f6a43bc42835c997": "Needs approval",
   "e43506eb6b18bd46": "Needs input",
@@ -23337,6 +23362,24 @@
   "442e1b91b8f54745": "successor",
   "871fe2b66caf439b": "attached",
   "11d76dc5812b279f": "Thread lineage",
+  "e293cc4b41c7d41f": [
+    "Adding",
+    " ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": [
+        "“",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "”"
+      ]
+    },
+    " ",
+    "to a group: go to a thread or group and press p or Enter, or press - to take it out of its group. Esc cancels."
+  ],
   "cdd1f6e6d95044f4": [
     "Moving",
     " ",

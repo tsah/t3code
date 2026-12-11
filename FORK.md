@@ -34,7 +34,7 @@ Code: `apps/web/src/fork/annotate`. Docs: [Annotate replies](docs/user/annotate.
 
 ## Thread lineage
 
-`mod+k` opens a full-screen tree of your threads across every linked machine: launched threads under the thread that launched them, forks and subagents under theirs. Threads that need you come first, settled ones fold away, and you open any thread from the keyboard. The fork moves the command palette to `mod+shift+y`.
+`mod+k` opens a full-screen tree of your threads across every linked machine: launched threads under the thread that launched them, forks and subagents under theirs; by default it builds on upstream thread groups instead of launched links, and `G` switches back. Threads that need you come first, settled ones fold away, and you open any thread from the keyboard. The fork moves the command palette to `mod+shift+y`.
 
 Code: `apps/web/src/fork/lineage`. Docs: [Thread lineage](docs/user/lineage-view.md).
 

@@ -7,11 +7,20 @@ import { Dialog } from "../../components/ui/dialog";
 import { makeThreadFixture } from "../../test-fixtures";
 import { lineageKey } from "./lineageTree";
 import { LineageTreePanel } from "./LineageView";
+import { useLineageViewStore } from "./lineageViewStore";
 
 const ENV = EnvironmentId.make("environment-test");
 const PUFFIN = EnvironmentId.make("puffin-env");
 
+/** Shows the view in `source` mode until the test ends. */
+function viewSource(source: "groups" | "links"): Disposable {
+  const previous = useLineageViewStore.getState().source;
+  useLineageViewStore.setState({ source });
+  return { [Symbol.dispose]: () => useLineageViewStore.setState({ source: previous }) };
+}
+
 it("walks the tree across hosts, opens on Enter, and moves a thread with m then p", async () => {
+  using _source = viewSource("links");
   const id = (value: string) => ThreadId.make(value);
   const threads = [
     makeThreadFixture({ id: id("root"), title: "Root thread" }),
@@ -63,6 +72,7 @@ it("walks the tree across hosts, opens on Enter, and moves a thread with m then 
         initialFocusKey={lineageKey(ENV, id("child"))}
         onOpenThread={onOpenThread}
         onReparent={onReparent}
+        onSetGroups={vi.fn(() => Promise.resolve({ ok: true as const }))}
       />
     </Dialog>,
   );
@@ -130,6 +140,7 @@ it("walks the tree across hosts, opens on Enter, and moves a thread with m then 
 });
 
 it("folds settled threads into one row and keeps the current thread folded", async () => {
+  using _source = viewSource("links");
   const id = (value: string) => ThreadId.make(value);
   const child = (value: string) =>
     makeThreadFixture({
@@ -155,6 +166,7 @@ it("folds settled threads into one row and keeps the current thread folded", asy
         initialFocusKey={lineageKey(ENV, id("root"))}
         onOpenThread={vi.fn()}
         onReparent={vi.fn(() => Promise.resolve({ ok: true as const }))}
+        onSetGroups={vi.fn(() => Promise.resolve({ ok: true as const }))}
       />
     </Dialog>,
   );
@@ -171,6 +183,7 @@ it("folds settled threads into one row and keeps the current thread folded", asy
 });
 
 it("counts threads that need you in the header", async () => {
+  using _source = viewSource("links");
   const id = (value: string) => ThreadId.make(value);
   await using screen = await render(
     <Dialog open>
@@ -184,8 +197,126 @@ it("counts threads that need you in the header", async () => {
         initialFocusKey={null}
         onOpenThread={vi.fn()}
         onReparent={vi.fn(() => Promise.resolve({ ok: true as const }))}
+        onSetGroups={vi.fn(() => Promise.resolve({ ok: true as const }))}
       />
     </Dialog>,
   );
   await expect.element(screen.getByText("1 needs you")).toBeVisible();
+});
+
+it("builds on thread groups by default, adds to a group with m, and switches modes with G", async () => {
+  using _source = viewSource("groups");
+  const id = (value: string) => ThreadId.make(value);
+  const team = { id: "group-1", name: "Release team" };
+  const threads = [
+    makeThreadFixture({
+      id: id("lead"),
+      title: "Orchestrator",
+      group: team,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    }),
+    makeThreadFixture({
+      id: id("worker"),
+      environmentId: PUFFIN,
+      title: "Worker",
+      group: team,
+      createdAt: "2026-01-02T00:00:00.000Z",
+    }),
+    makeThreadFixture({
+      id: id("sub"),
+      title: "Lead subagent",
+      lineage: {
+        rootThreadId: id("lead"),
+        parentThreadId: id("lead"),
+        relationshipToParent: "subagent",
+      },
+    }),
+    makeThreadFixture({
+      id: id("loose"),
+      title: "Loose thread",
+      updatedAt: "2020-01-01T00:00:00.000Z",
+    }),
+  ];
+  const onSetGroups = vi.fn(() => Promise.resolve({ ok: true as const }));
+  await using screen = await render(
+    <Dialog open>
+      <LineageTreePanel
+        threads={threads}
+        links={
+          new Map([
+            [
+              ENV,
+              [
+                {
+                  childThreadId: id("loose"),
+                  parentThreadId: id("lead"),
+                  kind: "launched" as const,
+                  createdAt: "2026-01-01T00:00:00.000Z",
+                },
+              ],
+            ],
+          ])
+        }
+        hostLabels={
+          new Map([
+            [ENV, "albatross"],
+            [PUFFIN, "puffin"],
+          ])
+        }
+        initialFocusKey={lineageKey(ENV, id("lead"))}
+        onOpenThread={vi.fn()}
+        onReparent={vi.fn(() => Promise.resolve({ ok: true as const }))}
+        onSetGroups={onSetGroups}
+      />
+    </Dialog>,
+  );
+  const item = (name: string) => screen.getByRole("treeitem", { name: new RegExp(name) });
+  await expect.element(screen.getByText("Groups", { exact: true }).first()).toBeVisible();
+  // Heading, then its members across hosts; the subagent stays under its parent.
+  await expect.element(item("Release team")).toHaveAttribute("aria-level", "1");
+  await expect.element(item("Orchestrator")).toHaveAttribute("aria-level", "2");
+  await expect.element(item("Orchestrator").getByText("lead")).toBeInTheDocument();
+  await expect.element(item("Worker")).toHaveAttribute("aria-level", "2");
+  await expect.element(item("Worker").getByText("puffin")).toBeInTheDocument();
+  // The fork link is ignored here: the loose thread is top level.
+  await expect.element(item("Loose thread")).toHaveAttribute("aria-level", "1");
+
+  // Keys land one render at a time, so each step waits for the cursor.
+  const selected = (name: string) =>
+    expect.poll(() => item(name).element().getAttribute("aria-selected")).toBe("true");
+  const status = () => screen.getByRole("status").element().textContent;
+
+  // Add the loose thread to the group by its heading.
+  await expect
+    .element(screen.getByRole("textbox", { name: "Filter threads by title or host" }))
+    .toHaveFocus();
+  await userEvent.keyboard("{Tab}");
+  await expect.element(screen.getByRole("tree")).toHaveFocus();
+  await userEvent.keyboard("jjjj");
+  await selected("Loose thread");
+  await userEvent.keyboard("m");
+  await expect.poll(status).toContain("to a group: go to a thread or group");
+  await userEvent.keyboard("{Home}");
+  await selected("Release team");
+  await userEvent.keyboard("p");
+  expect(onSetGroups).toHaveBeenCalledWith([{ thread: threads[3], group: team }]);
+
+  // x twice takes a thread out of its group. The cursor stays on the thread it moved.
+  await selected("Loose thread");
+  await userEvent.keyboard("{Home}");
+  await selected("Release team");
+  await userEvent.keyboard("j");
+  await selected("Orchestrator");
+  await userEvent.keyboard("x");
+  await expect.poll(status).toBe("Press x again to take “Orchestrator” out of its group.");
+  await userEvent.keyboard("x");
+  expect(onSetGroups).toHaveBeenLastCalledWith([{ thread: threads[0], group: null }]);
+
+  // G switches to links mode, which keeps the launched link, and remembers it.
+  await userEvent.keyboard("G");
+  expect(useLineageViewStore.getState().source).toBe("links");
+  await expect.element(item("Release team")).not.toBeInTheDocument();
+  await expect.element(item("Orchestrator")).toHaveAttribute("aria-level", "1");
+  await userEvent.keyboard("G");
+  expect(useLineageViewStore.getState().source).toBe("groups");
 });

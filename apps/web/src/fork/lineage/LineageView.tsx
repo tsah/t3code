@@ -1,7 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ForkThreadLink, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ForkThreadLink,
+  ScopedThreadRef,
+  ThreadGroup,
+  ThreadId,
+} from "@t3tools/contracts";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import {
@@ -29,10 +35,11 @@ import { Badge } from "../../components/ui/badge";
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "../../components/ui/dialog";
 import { Input } from "../../components/ui/input";
 import { Kbd } from "../../components/ui/kbd";
+import { useSetThreadGroups } from "../../components/ThreadGroupDialog";
 import { useNowMinute } from "../../hooks/useNowMinute";
-import { cn } from "../../lib/utils";
+import { cn, randomUUID } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { useQuietThreadShells } from "../../state/entities";
+import { readEnvironmentThreadGroupsEnabled, useQuietThreadShells } from "../../state/entities";
 import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../../state/environments";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -50,6 +57,10 @@ import {
   buildLineageForest,
   flattenLineageForest,
   lineageCollapsedKeys,
+  type LineageGroupChange,
+  lineageGroupChanges,
+  lineageGroupKey,
+  type LineageGroupRefusal,
   type LineageLinkKind,
   lineageKey,
   lineageKeyAction,
@@ -60,6 +71,7 @@ import {
   type LineageThreadRow,
   lineageShowsHosts,
   type LineageSort,
+  type LineageSource,
   type LineageStatus,
   lineageStatus,
   lineageStatusRank,
@@ -144,6 +156,25 @@ function LineageTree(props: {
     identities.map((identity) => [identity.environmentId, identity.label] as const),
   );
   const resolve = useMessages();
+  const gt = useGT();
+  const setThreadGroups = useSetThreadGroups();
+  // The sidebar's "Add to group" command; it reports its own failures.
+  const setGroups = async (
+    changes: ReadonlyArray<LineageGroupChange<LineageThreadShell>>,
+  ): Promise<LineageReparentResult> => {
+    const off = changes.find(
+      (change) => !readEnvironmentThreadGroupsEnabled(change.thread.environmentId),
+    );
+    if (off !== undefined) {
+      const host = hostLabels.get(off.thread.environmentId) ?? off.thread.environmentId;
+      return {
+        ok: false,
+        message: gt`Thread groups are off on ${{ host }}. Turn them on in Settings → Labs.`,
+      };
+    }
+    await setThreadGroups(changes);
+    return { ok: true };
+  };
   const attach = useAtomCommand(forkThreadLinkAttach, { reportFailure: false });
   const detach = useAtomCommand(forkThreadLinkDetach, { reportFailure: false });
   const reparent = async (input: LineageReparentInput): Promise<LineageReparentResult> => {
@@ -169,6 +200,7 @@ function LineageTree(props: {
       links={links}
       hostLabels={hostLabels}
       onReparent={reparent}
+      onSetGroups={setGroups}
     />
   );
 }
@@ -192,8 +224,13 @@ export function LineageTreePanel(props: {
   readonly initialFocusKey: string | null;
   readonly onOpenThread: (ref: ScopedThreadRef) => void;
   readonly onReparent: (input: LineageReparentInput) => Promise<LineageReparentResult>;
+  /** Groups mode's `m` and `x`: puts threads in groups or takes them out. */
+  readonly onSetGroups: (
+    changes: ReadonlyArray<LineageGroupChange<LineageThreadShell>>,
+  ) => Promise<LineageReparentResult>;
 }) {
   const gt = useGT();
+  const source = useLineageViewStore((state) => state.source);
   const treeRef = useRef<HTMLDivElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
   const nowMinute = useNowMinute();
@@ -224,6 +261,7 @@ export function LineageTreePanel(props: {
     // A search looks through everything, archived threads included.
     showArchived: showArchived || filter.trim() !== "",
     sort,
+    source,
     statusOf: (thread) => {
       const key = lineageKey(thread.environmentId, thread.id);
       // Server visits win; a server that predates them leaves the local watermark.
@@ -238,6 +276,8 @@ export function LineageTreePanel(props: {
   let needYou = 0;
   let running = 0;
   for (const node of forest.byKey.values()) {
+    // A group's heading only repeats its members' states.
+    if (node.group !== null) continue;
     if (lineageStatusRank(node.status) === 0) needYou += 1;
     else if (node.status === "running") running += 1;
   }
@@ -297,10 +337,77 @@ export function LineageTreePanel(props: {
       });
   };
 
+  const groupRefusalText = (refusal: LineageGroupRefusal, childKey: string): string => {
+    const title = titleOf(childKey);
+    switch (refusal) {
+      case "heading":
+        return gt`Pick a thread, not a group heading.`;
+      case "self":
+        return gt`Pick another thread to group it with.`;
+      case "same-group":
+        return gt`“${{ title }}” is already in that group.`;
+      case "ungrouped":
+        return gt`“${{ title }}” is not in a group.`;
+    }
+  };
+
+  /** Groups mode: put `childKey` in the group of `targetKey`, or take it out when null. */
+  const regroup = (childKey: string, targetKey: string | null) => {
+    const result = lineageGroupChanges(forest, childKey, targetKey, randomUUID, gt`Thread group`);
+    if ("refusal" in result) {
+      setNotice(groupRefusalText(result.refusal, childKey));
+      return;
+    }
+    setMovingKey(null);
+    setDetachKey(null);
+    setNotice(null);
+    setFocusedKey(childKey);
+    const joined = result.changes[0]?.group ?? null;
+    if (joined !== null) setExpanded(lineageGroupKey(joined.id), true);
+    void props.onSetGroups(result.changes).then((outcome) => {
+      if (!outcome.ok) setNotice(outcome.message);
+    });
+  };
+
+  /** Groups mode's `m`, `p`, `-` and `x`: the same keys, acting on groups. */
+  const runGroupKey = (key: string, at: string): boolean => {
+    if (key === "x") {
+      setMovingKey(null);
+      const result = lineageGroupChanges(forest, at, null, randomUUID, "");
+      if ("refusal" in result) {
+        setDetachKey(null);
+        setNotice(groupRefusalText(result.refusal, at));
+      } else if (detachKey === at) {
+        regroup(at, null);
+      } else {
+        setDetachKey(at);
+        setNotice(gt`Press x again to take “${{ title: titleOf(at) }}” out of its group.`);
+      }
+      return true;
+    }
+    setDetachKey(null);
+    if (key === "m") {
+      if (movingKey === at) setMovingKey(null);
+      else if (forest.byKey.get(at)?.group != null) setNotice(groupRefusalText("heading", at));
+      else {
+        setMovingKey(at);
+        setNotice(null);
+      }
+      return true;
+    }
+    if (movingKey === null) return false;
+    if (key === "p" || key === "Enter" || key === "-") {
+      regroup(movingKey, key === "-" ? null : at);
+      return true;
+    }
+    return false;
+  };
+
   /** `m`, `p`, `-` and `x`: move and detach. True when the key was one of them. */
   const runEditKey = (key: string): boolean => {
     // The settled row is not a thread: nothing to move or detach.
     if (focused === null || !forest.byKey.has(focused)) return false;
+    if (source === "groups") return runGroupKey(key, focused);
     if (key === "x") {
       setMovingKey(null);
       const refusal = lineageMoveRefusal(forest, focused, null);
@@ -394,6 +501,13 @@ export function LineageTreePanel(props: {
       setSort((current) => (current === "smart" ? "recent" : "smart"));
       return;
     }
+    if (event.key === "G") {
+      event.preventDefault();
+      // `m` and `x` mean different things in the other mode: drop a move in progress.
+      setMovingKey(null);
+      useLineageViewStore.getState().toggleSource();
+      return;
+    }
     runTreeKey(event, event.key);
   };
 
@@ -433,6 +547,21 @@ export function LineageTreePanel(props: {
           <DialogTitle>
             <T>Thread lineage</T>
           </DialogTitle>
+          <span className="inline-flex items-center gap-1.5 text-muted-foreground text-xs">
+            <Badge variant="outline" size="sm" data-lineage-source={source}>
+              {source === "groups"
+                ? gt({ context: "lineage view mode: the tree follows thread groups" })`Groups`
+                : gt({ context: "lineage view mode: the tree follows fork thread links" })`Links`}
+            </Badge>
+            <Kbd>G</Kbd>
+            {source === "groups"
+              ? gt({
+                  context: "keyboard hint: switch the lineage view to fork links",
+                })`Switch to links`
+              : gt({
+                  context: "keyboard hint: switch the lineage view to thread groups",
+                })`Switch to groups`}
+          </span>
           <span className="text-muted-foreground text-xs">
             {needYou > 0 ? (
               <span className="font-medium text-warning-foreground">
@@ -450,19 +579,34 @@ export function LineageTreePanel(props: {
             {running > 0 ? gt`${{ count: running }} running` : null}
           </span>
         </div>
-        <LineageKeyHints showArchived={showArchived} sort={sort} moving={movingKey !== null} />
+        <LineageKeyHints
+          showArchived={showArchived}
+          sort={sort}
+          moving={movingKey !== null}
+          source={source}
+        />
         {notice !== null || movingTitle !== null ? (
           <p role="status" className="text-sm">
-            {notice ?? (
-              <T>
-                Moving{" "}
-                <strong>
-                  “<Var>{movingTitle}</Var>”
-                </strong>
-                : go to its new parent and press p or Enter, or press - to make it top level. Esc
-                cancels.
-              </T>
-            )}
+            {notice ??
+              (source === "groups" ? (
+                <T>
+                  Adding{" "}
+                  <strong>
+                    “<Var>{movingTitle}</Var>”
+                  </strong>{" "}
+                  to a group: go to a thread or group and press p or Enter, or press - to take it
+                  out of its group. Esc cancels.
+                </T>
+              ) : (
+                <T>
+                  Moving{" "}
+                  <strong>
+                    “<Var>{movingTitle}</Var>”
+                  </strong>
+                  : go to its new parent and press p or Enter, or press - to make it top level. Esc
+                  cancels.
+                </T>
+              ))}
           </p>
         ) : null}
         <Input
@@ -498,6 +642,14 @@ export function LineageTreePanel(props: {
                 focused={row.key === focused}
                 onToggle={setExpanded}
               />
+            ) : row.node.group !== null ? (
+              <LineageGroupTreeRow
+                key={row.node.key}
+                row={row}
+                group={row.node.group}
+                focused={row.node.key === focused}
+                onToggle={setExpanded}
+              />
             ) : (
               <LineageTreeRow
                 key={row.node.key}
@@ -521,8 +673,10 @@ function LineageKeyHints(props: {
   readonly showArchived: boolean;
   readonly sort: LineageSort;
   readonly moving: boolean;
+  readonly source: LineageSource;
 }) {
   const gt = useGT();
+  const groups = props.source === "groups";
   const hints: ReadonlyArray<readonly [string, string]> = [
     ["j / k", gt({ context: "keyboard hint: move the selection" })`Move`],
     ["h / l", gt({ context: "keyboard hint: collapse or expand a tree row" })`Collapse / expand`],
@@ -532,17 +686,32 @@ function LineageKeyHints(props: {
     props.moving
       ? [
           "p / -",
-          gt({
-            context: "keyboard hint: attach the moved thread here, or to top level",
-          })`Attach here / top level`,
+          groups
+            ? gt({
+                context: "keyboard hint: add the picked thread to this row's group, or to none",
+              })`Add to this group / none`
+            : gt({
+                context: "keyboard hint: attach the moved thread here, or to top level",
+              })`Attach here / top level`,
         ]
       : [
           "m",
-          gt({
-            context: "keyboard hint: pick up the selected thread to give it a new parent",
-          })`Move`,
+          groups
+            ? gt({
+                context: "keyboard hint: pick up the selected thread to add it to a group",
+              })`Add to group`
+            : gt({
+                context: "keyboard hint: pick up the selected thread to give it a new parent",
+              })`Move`,
         ],
-    ["x", gt({ context: "keyboard hint: make the selected thread top level" })`Detach`],
+    [
+      "x",
+      groups
+        ? gt({
+            context: "keyboard hint: take the selected thread out of its group",
+          })`Remove from group`
+        : gt({ context: "keyboard hint: make the selected thread top level" })`Detach`,
+    ],
     [
       "s",
       props.sort === "smart"
@@ -654,6 +823,11 @@ function LineageTreeRow(props: {
           {lineageKindLabel(node.kind, gt)}
         </Badge>
       )}
+      {node.lead ? (
+        <Badge variant="outline" size="sm">
+          {gt({ context: "the first thread of a thread group, listed first" })`lead`}
+        </Badge>
+      ) : null}
       {props.moving ? (
         <Badge variant="default" size="sm">
           {gt({ context: "a thread picked up to get a new parent" })`Moving`}
@@ -687,6 +861,74 @@ function LineageTreeRow(props: {
       )}
       <span className="max-w-56 shrink-0 truncate text-muted-foreground text-xs">
         {instanceId} · {thread.modelSelection.model}
+      </span>
+      <span className="w-16 shrink-0 text-end text-muted-foreground text-xs tabular-nums">
+        {updated}
+      </span>
+    </div>
+  );
+}
+
+/** A thread group's heading, over its members; Enter, `l` and `h` open and close it. */
+function LineageGroupTreeRow(props: {
+  readonly row: LineageThreadRow<LineageThreadShell>;
+  readonly group: ThreadGroup;
+  readonly focused: boolean;
+  readonly onToggle: (key: string, expanded: boolean) => void;
+}) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const nowMinute = useNowMinute();
+  const { node, depth, expanded } = props.row;
+  const look = STATUS_LOOK[node.status];
+  const count = node.children.length;
+  const updated = formatRelativeTimeLabel(node.latestAt, Date.parse(`${nowMinute}Z`), resolve);
+  return (
+    <div
+      id={rowDomId(node.key)}
+      ref={props.focused ? scrollIntoView : undefined}
+      role="treeitem"
+      aria-level={depth + 1}
+      aria-expanded={expanded}
+      aria-selected={props.focused}
+      data-focused={props.focused || undefined}
+      data-status={node.status}
+      data-group-heading
+      className={cn(
+        "flex h-8 cursor-pointer items-center gap-2 rounded-md pe-2 text-sm",
+        props.focused ? FOCUSED_ROW : "hover:bg-accent/50",
+      )}
+      style={{ paddingInlineStart: `${depth * 1.25 + 0.25}rem` }}
+      onClick={() => props.onToggle(node.key, !expanded)}
+    >
+      <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground">
+        <ChevronRightIcon className={cn("size-3.5", expanded && "rotate-90")} />
+      </span>
+      <look.Icon aria-hidden className={cn("size-4 shrink-0", look.className)} />
+      <span
+        className={cn(
+          "w-32 shrink-0 truncate text-xs",
+          look.tone === "loud" ? cn("font-medium", look.className) : "text-muted-foreground",
+        )}
+      >
+        {lineageStatusLabel(node.status, null, gt)}
+      </span>
+      <span className="min-w-0 flex-1 truncate font-semibold">{props.group.name}</span>
+      {node.subtreePin === null ? null : (
+        <PinIcon
+          role="img"
+          aria-label={gt({ context: "a pinned thread" })`Pinned`}
+          className="size-3.5 shrink-0 text-muted-foreground"
+        />
+      )}
+      <span className="shrink-0 text-muted-foreground text-xs">
+        {gt`${plural(
+          { count },
+          {
+            one: part`${{ count }} thread`,
+            other: part`${{ count }} threads`,
+          },
+        )}`}
       </span>
       <span className="w-16 shrink-0 text-end text-muted-foreground text-xs tabular-nums">
         {updated}

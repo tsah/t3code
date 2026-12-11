@@ -4,6 +4,7 @@
  */
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { sortActiveThreadsByOrderKey } from "@t3tools/client-runtime/state/thread-sort";
 import {
   effectiveSnoozed,
   type ThreadSnoozeShell,
@@ -13,7 +14,7 @@ import {
   resolveThreadListRowStatus,
   type ThreadListRowStatusInput,
 } from "@t3tools/client-runtime/state/thread-status";
-import type { EnvironmentId, ForkThreadLink, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ForkThreadLink, ThreadGroup, ThreadId } from "@t3tools/contracts";
 
 export type LineageLinkKind =
   | "fork"
@@ -27,7 +28,21 @@ export type LineageThread = Pick<
   EnvironmentThreadShell,
   "id" | "environmentId" | "lineage" | "delegatedFrom" | "archivedAt" | "createdAt" | "updatedAt"
 > &
-  Partial<Pick<EnvironmentThreadShell, "pinnedAt" | "pinOrderKey">>;
+  Partial<
+    Pick<
+      EnvironmentThreadShell,
+      "pinnedAt" | "pinOrderKey" | "group" | "activeOrderKey" | "activeOrderAt" | "unsettledAt"
+    >
+  >;
+
+/**
+ * What hangs threads together besides upstream lineage: upstream thread groups, or the fork's
+ * own links (launched, successor, attached).
+ */
+export type LineageSource = "groups" | "links";
+
+/** The key of a group's heading row. */
+export const lineageGroupKey = (groupId: string): string => `group:${groupId}`;
 
 /** Where a pinned thread sits among pins, as the sidebar orders them; null when not pinned. */
 function pinRank(thread: LineageThread): string | null {
@@ -139,10 +154,15 @@ export function lineageWaitReason(
 export type LineageSort = "smart" | "recent";
 
 export interface LineageNode<T extends LineageThread> {
+  /** For a group's heading, its lead thread. */
   readonly thread: T;
   readonly key: string;
-  /** How this thread hangs from its parent; null for a root. */
+  /** How this thread hangs from its parent; null for a root or a group member. */
   readonly kind: LineageLinkKind | null;
+  /** Set on a group's heading only: its members are its children, in upstream's group order. */
+  readonly group: ThreadGroup | null;
+  /** The first member of its group, which upstream lists first. */
+  readonly lead: boolean;
   readonly parentKey: string | null;
   readonly status: LineageStatus;
   /** The most pressing status in this subtree, its own included. */
@@ -234,8 +254,8 @@ function compareUnpinned<T extends LineageThread>(
 
 /**
  * The forest of `threads` from every environment. A hidden archived thread's children hang from
- * its nearest shown ancestor. Smart sort ranks each level by its most pressing descendant, so a
- * quiet parent whose child needs you rises with its children; ties go to the newest activity.
+ * its nearest shown ancestor. Smart sort ranks each level by its most pressing descendant.
+ * Groups mode drops fork links and hangs each group's top-level threads from one heading.
  */
 export function buildLineageForest<T extends LineageThread>(input: {
   readonly threads: ReadonlyArray<T>;
@@ -244,12 +264,15 @@ export function buildLineageForest<T extends LineageThread>(input: {
   readonly showArchived: boolean;
   readonly sort: LineageSort;
   readonly statusOf: (thread: T) => LineageStatus;
+  /** Default "links". */
+  readonly source?: LineageSource;
 }): LineageForest<T> {
+  const byGroups = input.source === "groups";
   const known = new Map<string, T>();
   for (const thread of input.threads)
     known.set(lineageKey(thread.environmentId, thread.id), thread);
   const forkLinks = new Map<string, ForkThreadLink>();
-  for (const [environmentId, links] of input.links) {
+  for (const [environmentId, links] of byGroups ? [] : input.links) {
     for (const link of links) forkLinks.set(lineageKey(environmentId, link.childThreadId), link);
   }
 
@@ -296,16 +319,47 @@ export function buildLineageForest<T extends LineageThread>(input: {
     else siblings.push(key);
   }
 
+  // Groups: a grouped thread with no shown parent moves under its group's heading.
+  const headings = new Map<string, ThreadGroup>();
+  const headingOf = new Map<string, string>();
+  if (byGroups) {
+    const topLevel: string[] = [];
+    const members = new Map<string, T[]>();
+    for (const key of childrenOf.get(null) ?? []) {
+      const thread = known.get(key)!;
+      if (!thread.group) topLevel.push(key);
+      else members.set(thread.group.id, [...(members.get(thread.group.id) ?? []), thread]);
+    }
+    for (const [groupId, threads] of members) {
+      const headingKey = lineageGroupKey(groupId);
+      // Upstream's Active order: the group's first thread first, later ones below.
+      const ordered = sortActiveThreadsByOrderKey(threads);
+      const keys = ordered.map((thread) => lineageKey(thread.environmentId, thread.id));
+      for (const key of keys) headingOf.set(key, headingKey);
+      headings.set(headingKey, ordered[0]!.group!);
+      childrenOf.set(headingKey, keys);
+      topLevel.push(headingKey);
+    }
+    childrenOf.set(null, topLevel);
+  }
+
   const byChild = compareNodes<T>(input.sort, false);
   const byKey = new Map<string, LineageNode<T>>();
-  const build = (key: string): LineageNode<T> => {
-    const thread = known.get(key)!;
-    const parent = linkOf.get(key) ?? null;
-    const children = (childrenOf.get(key) ?? []).map(build).toSorted(byChild);
-    const status = input.statusOf(thread);
-    let subtreeStatus = status;
-    let latestAt = thread.updatedAt;
-    let subtreePin = pinRank(thread);
+  const build = (key: string, lead = false): LineageNode<T> => {
+    const group = headings.get(key) ?? null;
+    const childKeys = childrenOf.get(key) ?? [];
+    // A group keeps upstream's member order in either sort.
+    const children =
+      group === null
+        ? childKeys.map((child) => build(child)).toSorted(byChild)
+        : childKeys.map((child, index) => build(child, index === 0));
+    const thread = group === null ? known.get(key)! : children[0]!.thread;
+    const parent = group === null ? (linkOf.get(key) ?? null) : null;
+    // A heading has no state of its own: it takes its most pressing member's.
+    const own = group === null ? input.statusOf(thread) : null;
+    let subtreeStatus: LineageStatus = own ?? "archived";
+    let latestAt = group === null ? thread.updatedAt : "";
+    let subtreePin = group === null ? pinRank(thread) : null;
     for (const child of children) {
       if (child.subtreePin !== null && (subtreePin === null || child.subtreePin < subtreePin)) {
         subtreePin = child.subtreePin;
@@ -319,8 +373,10 @@ export function buildLineageForest<T extends LineageThread>(input: {
       thread,
       key,
       kind: parent?.kind ?? null,
-      parentKey: parent?.parentKey ?? null,
-      status,
+      group,
+      lead,
+      parentKey: headingOf.get(key) ?? parent?.parentKey ?? null,
+      status: own ?? subtreeStatus,
       subtreeStatus,
       latestAt,
       subtreePin,
@@ -329,7 +385,9 @@ export function buildLineageForest<T extends LineageThread>(input: {
     byKey.set(key, node);
     return node;
   };
-  const roots = (childrenOf.get(null) ?? []).map(build).toSorted(compareNodes(input.sort, true));
+  const roots = (childrenOf.get(null) ?? [])
+    .map((key) => build(key))
+    .toSorted(compareNodes(input.sort, true));
   return { roots, byKey };
 }
 
@@ -462,9 +520,12 @@ export function flattenLineageForest<T extends LineageThread & { readonly title:
   }
   const matches = new Map<LineageNode<T>, boolean>();
   const anyMatch = (node: LineageNode<T>): boolean => {
+    // A heading matches by the group's name; its lead's title and host match on the lead's row.
     let result =
-      node.thread.title.toLocaleLowerCase().includes(query) ||
-      (hostOf(node.thread.environmentId)?.toLocaleLowerCase().includes(query) ?? false);
+      node.group === null
+        ? node.thread.title.toLocaleLowerCase().includes(query) ||
+          (hostOf(node.thread.environmentId)?.toLocaleLowerCase().includes(query) ?? false)
+        : node.group.name.toLocaleLowerCase().includes(query);
     for (const child of node.children) result = anyMatch(child) || result;
     matches.set(node, result);
     return result;
@@ -532,8 +593,8 @@ export function lineageKeyAction<T extends LineageThread>(
       return focusAt(index + 1);
     case "Enter":
       if (row === undefined) return NONE;
-      // The settled row has no thread to open; Enter folds or unfolds it.
-      if (row.type === "settled")
+      // The settled row and a group's heading are not threads; Enter folds or unfolds them.
+      if (row.type === "settled" || row.node.group !== null)
         return { type: row.expanded ? "collapse" : "expand", key: row.key };
       return { type: "open", key: row.key };
     default:
@@ -590,4 +651,68 @@ export function applyLineageLinkEdits(
     result.set(edit.environmentId, edit.link === null ? kept : [...kept, edit.link]);
   }
   return result;
+}
+
+/** Why a thread cannot join or leave a group where the user asked, or null when it can. */
+export type LineageGroupRefusal = "heading" | "self" | "same-group" | "ungrouped";
+
+/** The group change for one thread; null takes it out of its group. */
+export interface LineageGroupChange<T extends LineageThread> {
+  readonly thread: T;
+  readonly group: ThreadGroup | null;
+}
+
+/**
+ * Groups mode's `m` and `x`: the changes that put `childKey`'s thread in the group of the row at
+ * `targetKey` (a thread or a heading), or take it out of its group when `targetKey` is null. A
+ * target with no group gets a new one, named after it, from `newGroupId`, and joins it too.
+ */
+export function lineageGroupChanges<T extends LineageThread & { readonly title: string }>(
+  forest: LineageForest<T>,
+  childKey: string,
+  targetKey: string | null,
+  newGroupId: () => string,
+  /** The new group's name when the target's title makes none. */
+  fallbackName: string,
+):
+  | { readonly refusal: LineageGroupRefusal }
+  | { readonly changes: ReadonlyArray<LineageGroupChange<T>> } {
+  const child = forest.byKey.get(childKey);
+  if (child === undefined || child.group !== null) return { refusal: "heading" };
+  if (targetKey === null) {
+    return child.thread.group
+      ? { changes: [{ thread: child.thread, group: null }] }
+      : { refusal: "ungrouped" };
+  }
+  const target = forest.byKey.get(targetKey);
+  if (target === undefined || targetKey === childKey) return { refusal: "self" };
+  const group = target.group ?? target.thread.group ?? null;
+  if (group !== null) {
+    return child.thread.group?.id === group.id
+      ? { refusal: "same-group" }
+      : { changes: [{ thread: child.thread, group }] };
+  }
+  const created: ThreadGroup = {
+    id: newGroupId(),
+    name: lineageGroupName(target.thread.title) || fallbackName,
+  };
+  return {
+    changes: [
+      { thread: target.thread, group: created },
+      { thread: child.thread, group: created },
+    ],
+  };
+}
+
+const NAME_MAX_LENGTH = 80;
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** A thread title as a group name, as the server names a new group: one line, at most 80. */
+function lineageGroupName(title: string): string {
+  let name = "";
+  for (const { segment } of graphemes.segment(title.replace(/[\p{Cc}\s]+/gu, " ").trim())) {
+    if (name.length + segment.length > NAME_MAX_LENGTH) break;
+    name += segment;
+  }
+  return name.trim();
 }

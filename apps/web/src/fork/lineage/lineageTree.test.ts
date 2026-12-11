@@ -7,11 +7,14 @@ import {
   buildLineageForest,
   flattenLineageForest,
   lineageCollapsedKeys,
+  lineageGroupChanges,
+  lineageGroupKey,
   lineageKey,
   lineageKeyAction,
   lineageMoveRefusal,
   lineageShowsHosts,
   type LineageSort,
+  type LineageSource,
   type LineageStatus,
   lineageStatus,
   type LineageRow,
@@ -38,6 +41,8 @@ function thread(
     readonly status?: LineageStatus;
     readonly pinnedAt?: string;
     readonly pinOrderKey?: string;
+    readonly group?: { readonly id: string; readonly name: string };
+    readonly activeOrderKey?: string;
   } = {},
 ): TestThread {
   return {
@@ -63,6 +68,8 @@ function thread(
     updatedAt: options.updatedAt ?? "2026-01-01T00:00:00.000Z",
     pinnedAt: options.pinnedAt ?? null,
     pinOrderKey: options.pinOrderKey ?? null,
+    group: options.group ?? null,
+    activeOrderKey: options.activeOrderKey ?? null,
   };
 }
 
@@ -81,9 +88,11 @@ function forest(
     readonly links?: ReadonlyMap<EnvironmentId, ReadonlyArray<ForkThreadLink>>;
     readonly showArchived?: boolean;
     readonly sort?: LineageSort;
+    readonly source?: LineageSource;
   } = {},
 ) {
   return buildLineageForest({
+    source: options.source ?? "links",
     threads,
     links: options.links ?? new Map(),
     showArchived: options.showArchived ?? false,
@@ -92,9 +101,14 @@ function forest(
   });
 }
 
-/** A row's thread id, or `[N settled]` for the row folding settled threads. */
+/**
+ * A row's thread id (`*` marks a group's lead), `#name` for a group's heading, or `[N settled]`
+ * for the row folding settled threads.
+ */
 function rowId(row: LineageRow<TestThread>): string {
-  return row.type === "thread" ? row.node.thread.id : `[${row.count} settled]`;
+  if (row.type !== "thread") return `[${row.count} settled]`;
+  if (row.node.group !== null) return `#${row.node.group.name}`;
+  return `${row.node.lead ? "*" : ""}${row.node.thread.id}`;
 }
 
 function shape(...args: Parameters<typeof forest>) {
@@ -570,5 +584,183 @@ describe("re-parenting", () => {
       "helper",
       "far",
     ]);
+  });
+});
+
+describe("groups mode", () => {
+  const team = { id: "team", name: "Team" };
+  const other = { id: "other", name: "Other" };
+  const groups = { source: "groups" as const };
+
+  it("hangs each group's members under one heading, lead first, in upstream's order", () => {
+    expect(
+      shape(
+        [
+          // Newer activity and a pressing status do not reorder members: the oldest leads.
+          thread("worker-b", {
+            group: team,
+            createdAt: "2026-01-03T00:00:00.000Z",
+            updatedAt: "2026-01-09T00:00:00.000Z",
+            status: "input",
+          }),
+          thread("lead", { group: team, createdAt: "2026-01-01T00:00:00.000Z" }),
+          thread("worker-a", { group: team, createdAt: "2026-01-02T00:00:00.000Z" }),
+          // Upstream structure still nests, inside or outside a group.
+          thread("sub", { parent: "lead", relationship: "subagent" }),
+          thread("forked", { parent: "worker-a", group: team }),
+          thread("alone", { updatedAt: "2026-01-04T00:00:00.000Z" }),
+          thread("alone-sub", { parent: "alone", relationship: "subagent" }),
+          // Fork links are links mode's: ignored here.
+          thread("launched", { createdAt: "2026-01-05T00:00:00.000Z" }),
+        ],
+        {
+          ...groups,
+          sort: "smart",
+          links: new Map([[ENV, [link("launched", "lead", "launched")]]]),
+        },
+      ),
+    ).toEqual([
+      "#Team",
+      "  *lead",
+      "    sub:subagent",
+      "  worker-a",
+      "    forked:fork",
+      "  worker-b",
+      "alone",
+      "  alone-sub:subagent",
+      "launched",
+    ]);
+  });
+
+  it("follows a member's arranged place from the sidebar", () => {
+    expect(
+      shape(
+        [
+          thread("lead", { group: team, createdAt: "2026-01-01T00:00:00.000Z" }),
+          thread("dragged", {
+            group: team,
+            createdAt: "2026-01-02T00:00:00.000Z",
+            activeOrderKey: "0",
+          }),
+        ],
+        groups,
+      ),
+    ).toEqual(["#Team", "  *dragged", "  lead"]);
+  });
+
+  it("joins a group's members across environments by group id", () => {
+    const rows = flattenLineageForest(
+      forest(
+        [
+          thread("lead", { group: team, createdAt: "2026-01-01T00:00:00.000Z" }),
+          thread("remote", {
+            environmentId: OTHER_ENV,
+            group: team,
+            createdAt: "2026-01-02T00:00:00.000Z",
+          }),
+        ],
+        groups,
+      ),
+      new Set(),
+      "",
+    );
+    expect(rows.map((row) => [row.key, row.depth])).toEqual([
+      [lineageGroupKey("team"), 0],
+      [lineageKey(ENV, ThreadId.make("lead")), 1],
+      [lineageKey(OTHER_ENV, ThreadId.make("remote")), 1],
+    ]);
+  });
+
+  it("ranks a group by its most pressing member, and a pinned group first", () => {
+    const threads = [
+      thread("quiet", { updatedAt: "2026-01-09T00:00:00.000Z" }),
+      thread("lead", { group: team }),
+      thread("asks", { group: team, status: "approval", createdAt: "2026-01-02T00:00:00.000Z" }),
+      thread("other-lead", { group: other, status: "running" }),
+    ];
+    expect(shape(threads, { ...groups, sort: "smart" })).toEqual([
+      "#Team",
+      "  *lead",
+      "  asks",
+      "#Other",
+      "  *other-lead",
+      "quiet",
+    ]);
+    const built = forest(threads, groups);
+    expect(built.byKey.get(lineageGroupKey("team"))?.status).toBe("approval");
+    expect(
+      shape(
+        [...threads.slice(0, 3), thread("other-lead", { group: other, pinnedAt: "2026-01-01" })],
+        { ...groups, sort: "smart" },
+      )[0],
+    ).toBe("#Other");
+  });
+
+  it("folds a group by default unless the current thread is in it; filters by its name", () => {
+    const built = forest(
+      [
+        thread("lead", { group: team }),
+        thread("member", { group: team, createdAt: "2026-01-02T00:00:00.000Z" }),
+      ],
+      groups,
+    );
+    const heading = lineageGroupKey("team");
+    expect(lineageCollapsedKeys(built, new Map(), null).has(heading)).toBe(true);
+    const current = lineageKey(ENV, ThreadId.make("member"));
+    expect(lineageCollapsedKeys(built, new Map(), current).has(heading)).toBe(false);
+    expect(flattenLineageForest(built, new Set([heading]), "tea").map((row) => row.key)).toEqual([
+      heading,
+    ]);
+    // Enter on a heading folds it rather than opening a thread.
+    const rows = flattenLineageForest(built, new Set(), "");
+    expect(lineageKeyAction(rows, heading, "Enter")).toEqual({ type: "collapse", key: heading });
+  });
+
+  describe("lineageGroupChanges", () => {
+    const built = forest(
+      [
+        thread("lead", { group: team }),
+        thread("member", { group: team, createdAt: "2026-01-02T00:00:00.000Z" }),
+        thread("loose", { title: "Loose\nthread" }),
+        thread("target", { title: "Target thread" }),
+      ],
+      groups,
+    );
+    const key = (id: string) => lineageKey(ENV, ThreadId.make(id));
+    const changes = (child: string, target: string | null) =>
+      lineageGroupChanges(built, child, target, () => "new-id", "Thread group");
+    const groupOf = (result: ReturnType<typeof changes>) =>
+      "changes" in result
+        ? result.changes.map((change) => [change.thread.id, change.group?.name ?? null])
+        : result.refusal;
+
+    it("adds a thread to the target's group, from a member or the heading", () => {
+      expect(groupOf(changes(key("loose"), key("member")))).toEqual([["loose", "Team"]]);
+      expect(groupOf(changes(key("loose"), lineageGroupKey("team")))).toEqual([["loose", "Team"]]);
+    });
+
+    it("makes a new group named after a target without one, and puts both in it", () => {
+      const result = changes(key("loose"), key("target"));
+      expect(result).toEqual({
+        changes: [
+          {
+            thread: built.byKey.get(key("target"))!.thread,
+            group: { id: "new-id", name: "Target thread" },
+          },
+          {
+            thread: built.byKey.get(key("loose"))!.thread,
+            group: { id: "new-id", name: "Target thread" },
+          },
+        ],
+      });
+    });
+
+    it("takes a thread out of its group, and refuses what it cannot do", () => {
+      expect(groupOf(changes(key("member"), null))).toEqual([["member", null]]);
+      expect(groupOf(changes(key("loose"), null))).toBe("ungrouped");
+      expect(groupOf(changes(key("member"), key("lead")))).toBe("same-group");
+      expect(groupOf(changes(key("loose"), key("loose")))).toBe("self");
+      expect(groupOf(changes(lineageGroupKey("team"), key("loose")))).toBe("heading");
+    });
   });
 });

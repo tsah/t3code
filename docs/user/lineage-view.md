@@ -11,6 +11,21 @@ In this fork `mod+k` opens the lineage view, so the command palette moved to `mo
 
 The view opens with the cursor on the thread you are in, and with the filter field focused so you can type at once.
 
+## Groups mode (default)
+
+The view builds the tree from upstream [thread groups](thread-sidebar.md#thread-groups-beta) (Settings → Labs → Thread groups). The header shows **Groups** or **Links**; `G` (shift+g) switches between groups mode and links mode below. This device remembers the choice.
+
+- Each group is one top-level heading with its name and how many threads it holds. Its threads are listed under it in the sidebar's group order: the group's first thread first, with a `lead` badge, and newer threads below.
+- A group can hold threads from several machines. Its threads are matched by group across every connected machine, and rows show their host when more than one machine is involved.
+- Fork, subagent and delegated threads still sit under the thread they came from, inside or outside a group. Threads with no group are top-level rows as before.
+- No `launched`, `successor` or `attached` badges: groups mode ignores those links.
+- A heading ranks, pins and folds like a top-level thread: by its most pressing thread. `Enter` on a heading folds or unfolds it. The filter matches group names too.
+- `m` picks up a thread; `p` or `Enter` on another thread or a heading adds it to that group. A thread with no group gets a new group named after it, and both join. `-` while moving, or `x` twice, takes the thread out of its group. Both machines need Thread groups on.
+
+## Links mode
+
+The tree as it was before groups mode: fork links and upstream lineage. Everything below describes this mode, except where groups mode says otherwise above.
+
 ## What the tree shows
 
 A thread sits under the thread it came from. The badge next to its title says how:
@@ -80,6 +95,7 @@ Statuses that need you, failures and Finished are bold and coloured; Host offlin
 | `Enter`        | Open the thread and close the view. On a **settled** row, fold or unfold it |
 | `/`            | Go to the filter                                                            |
 | `s`            | Sort by attention / by recent                                               |
+| `G`            | Switch between groups mode and links mode                                   |
 | `a`            | Show / hide archived threads                                                |
 | `m`            | Pick up the thread to give it a new parent (press again to put it down)     |
 | `p` or `Enter` | While moving: hang it under the row you are on                              |
