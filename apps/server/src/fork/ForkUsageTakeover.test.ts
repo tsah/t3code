@@ -1,4 +1,6 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- Fork test written before upstream banned mocks; move to Story when it next changes.
 import { assert, describe, expect, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   MessageId,
   NodeId,
@@ -431,7 +433,7 @@ describe("ForkUsageTakeover", () => {
           notices.length === 1 &&
             notices[0]!.includes("switched to claudeAgent_claude_tweezr_2 (Opus 5.5)"),
         );
-      }).pipe(Effect.provide(harness.layer));
+      }).pipe(Effect.provide(harness.layer.pipe(Layer.provideMerge(NodeCrypto.layerSecureRandom))));
     }),
   );
 
@@ -460,7 +462,7 @@ describe("ForkUsageTakeover", () => {
           opus(TWEEZR),
           { instanceId: CODEX, model: "gpt-5.5" },
         ]);
-      }).pipe(Effect.provide(harness.layer));
+      }).pipe(Effect.provide(harness.layer.pipe(Layer.provideMerge(NodeCrypto.layerSecureRandom))));
     }),
   );
 
@@ -472,7 +474,7 @@ describe("ForkUsageTakeover", () => {
       });
       const outcome = yield* Effect.gen(function* () {
         return yield* (yield* ForkUsageTakeover.ForkUsageTakeover).takeOver(OLD);
-      }).pipe(Effect.provide(harness.layer));
+      }).pipe(Effect.provide(harness.layer.pipe(Layer.provideMerge(NodeCrypto.layerSecureRandom))));
       expect(outcome.type).toBe("exhausted");
       expect(yield* Ref.get(harness.sends)).toHaveLength(0);
       expect((yield* Ref.get(harness.thread)).providerInstanceId).toBe(CLAUDE);
@@ -490,7 +492,7 @@ describe("ForkUsageTakeover", () => {
       });
       yield* Effect.gen(function* () {
         yield* (yield* ForkUsageTakeover.ForkUsageTakeover).handle(failedEvent);
-      }).pipe(Effect.provide(harness.layer));
+      }).pipe(Effect.provide(harness.layer.pipe(Layer.provideMerge(NodeCrypto.layerSecureRandom))));
       expect(yield* Ref.get(harness.sends)).toHaveLength(0);
       expect(yield* Ref.get(harness.notices)).toHaveLength(0);
     }),
