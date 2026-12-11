@@ -8,16 +8,17 @@ This is a fork of [T3 Code](https://github.com/pingdotgg/t3code) that adds tools
 
 ## Features
 
-| Feature                                         | What it does                                                                                                          | Keys and settings                                    |
-| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| [Inbox](#inbox)                                 | One page for everything agents need from you: decisions, merges, sign-ins, alerts. Answer from the app or your phone. | `mod+i`; `t3_inbox_*` tools; `t3 inbox` CLI          |
-| [Annotate replies](#annotate-replies)           | Mark lines of a reply from the keyboard, add notes, and send them all back as one message.                            | `mod+y`                                              |
-| [Thread lineage](#thread-lineage)               | A full-screen tree of every thread on every linked machine: who started whom, and what needs you first.               | `mod+k` (the command palette moves to `mod+shift+y`) |
-| [Escape stops the turn](#escape-stops-the-turn) | `Esc` in the composer stops the running turn.                                                                         | `thread.stop`, default `Esc`                         |
-| [Launched threads](#launched-threads)           | Threads an agent launches remember their parent, keep running when it stops, and report back when they finish.        | `t3_thread_launch`, `notifyParent`                   |
-| [Usage-limit takeover](#usage-limit-takeover)   | When a thread hits a usage limit, it moves to your next account and carries on.                                       | Settings → Usage-limit takeover; `forkUsageTakeover` |
-| [Self-update](#self-update)                     | The Mac app builds new fork commits by itself and offers Restart to update.                                           | automatic                                            |
-| [Linux servers](#linux-servers)                 | Build and install the fork as a Linux machine's T3 server.                                                            | `scripts/fork-install-cli.sh`                        |
+| Feature                                           | What it does                                                                                                          | Keys and settings                                    |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| [Inbox](#inbox)                                   | One page for everything agents need from you: decisions, merges, sign-ins, alerts. Answer from the app or your phone. | `mod+i`; `t3_inbox_*` tools; `t3 inbox` CLI          |
+| [Annotate replies](#annotate-replies)             | Mark lines of a reply from the keyboard, add notes, and send them all back as one message.                            | `mod+y`                                              |
+| [Thread lineage](#thread-lineage)                 | A full-screen tree of every thread on every linked machine: who started whom, and what needs you first.               | `mod+k` (the command palette moves to `mod+shift+y`) |
+| [Escape stops the turn](#escape-stops-the-turn)   | `Esc` in the composer stops the running turn.                                                                         | `thread.stop`, default `Esc`                         |
+| [Launched threads](#launched-threads)             | Threads an agent launches remember their parent, keep running when it stops, and report back when they finish.        | `t3_thread_launch`, `notifyParent`                   |
+| [Usage-limit takeover](#usage-limit-takeover)     | When a thread hits a usage limit, it moves to your next account and carries on.                                       | Settings → Usage-limit takeover; `forkUsageTakeover` |
+| [Queued provider switch](#queued-provider-switch) | An agent's provider switch waits for the thread's background work instead of failing.                                 | `t3_thread_configure`, `whenIdle`                    |
+| [Self-update](#self-update)                       | The Mac app builds new fork commits by itself and offers Restart to update.                                           | automatic                                            |
+| [Linux servers](#linux-servers)                   | Build and install the fork as a Linux machine's T3 server.                                                            | `scripts/fork-install-cli.sh`                        |
 
 ## Inbox
 
@@ -54,6 +55,12 @@ Code: `apps/server/src/fork/ForkThreadLinks.ts`, `ForkParentNotify.ts`. Docs: [L
 When a top-level thread stops on a provider usage limit, it switches in place to the next provider account in your chain, with the conversation handed over, and sends one message to carry on. It is off until you turn it on and list your accounts.
 
 Code: `apps/server/src/fork/ForkUsageTakeover.ts`, `apps/web/src/fork/ForkUsageTakeoverSettings.tsx`. Docs: [Usage-limit takeover](docs/user/usage-limit-takeover.md).
+
+## Queued provider switch
+
+`t3_thread_configure` refuses to switch a thread's provider or model while its background agents or commands run, since the switch would end them. With `whenIdle: true` the switch is saved instead and applied once the turn and the background work are done.
+
+Code: `apps/server/src/fork/ForkQueuedSwitch.ts`. Docs: [Queued provider switch](docs/user/queued-switch.md).
 
 ## Self-update
 

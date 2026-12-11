@@ -180,8 +180,17 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
     modelSelection: Schema.optional(OrchestratorMcpModelSelection),
+    // Fork-only (tsah/fork): docs/user/queued-switch.md.
+    whenIdle: Schema.optional(Schema.Boolean).annotate({
+      description:
+        "If background agents or commands block the switch, save it and apply it once they finish (`queued: true`).",
+    }),
   }),
-  success: Schema.Union([threadConfiguration, OrchestrationV2DispatchCommandResult]),
+  success: Schema.Union([
+    threadConfiguration,
+    OrchestrationV2DispatchCommandResult,
+    Schema.Struct({ queued: Schema.Literal(true) }), // Fork-only
+  ]),
   dependencies: [...commandTool.dependencies, ProviderRegistry.ProviderRegistry],
 }).annotate(Tool.Destructive, true);
 

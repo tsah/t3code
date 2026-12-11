@@ -30,6 +30,7 @@ import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
 import { ThreadToolkit } from "./tools.ts";
+import * as ForkQueuedSwitch from "../../../fork/ForkQueuedSwitch.ts"; // Fork-only
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const MARK = /^\p{M}/u;
@@ -285,10 +286,22 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               : undefined,
         });
         const type = modelSelectionCommandType(thread.providerInstanceId, modelSelection);
-        const result = yield* threads
+        const dispatched = yield* threads
           .dispatch({ type, threadId: thread.id, commandId: yield* newCommandId(), modelSelection })
-          .pipe(Effect.mapError(dispatchFailure));
-        return { sequence: result.sequence };
+          .pipe(Effect.result);
+        if (dispatched._tag === "Failure") {
+          // Fork-only (tsah/fork): save a switch background work blocks; docs/user/queued-switch.md.
+          if (
+            input.whenIdle === true &&
+            ForkQueuedSwitch.isBackgroundWorkRefusal(dispatched.failure) &&
+            (yield* ForkQueuedSwitch.queueIfAvailable({ threadId: thread.id, modelSelection }))
+          ) {
+            return { queued: true as const };
+          }
+          return yield* dispatchFailure(dispatched.failure);
+        }
+        yield* ForkQueuedSwitch.cancelIfAvailable(thread.id); // Fork-only
+        return { sequence: dispatched.success.sequence };
       }),
     ),
   ),
