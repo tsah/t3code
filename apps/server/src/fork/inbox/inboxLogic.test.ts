@@ -12,6 +12,8 @@ import {
   applyUpdate,
   cardFromPost,
   compareEntries,
+  historyBound,
+  historyRow,
   inQuietHours,
   InboxInputError,
   isExpired,
@@ -344,5 +346,63 @@ describe("answerMessageText with a reply place", () => {
       "The user is not following this thread. Do what the comment asks (rework, dig, fix), then post the result on a new card (same dedupeKey).",
     );
     expect(text(null)).toBe("[T3 Inbox] Merge PR 42?: comment\n\nWhy?\n\n(Inbox card ibx_1)");
+  });
+});
+
+describe("history", () => {
+  it("reads a bare date as the start of that day, or as an end bound, its whole day", () => {
+    expect(historyBound("2026-12-01", false)).toBe("2026-12-01T00:00:00.000Z");
+    expect(historyBound("2026-12-07", true)).toBe("2026-12-08T00:00:00.000Z");
+    expect(historyBound("2026-12-07T15:30:00Z", true)).toBe("2026-12-07T15:30:00.000Z");
+    expect(historyBound("last week", false)).toBeNull();
+  });
+
+  const closed = (optionId: string | null, overrides: Partial<ForkInboxItem> = {}) =>
+    card({
+      status: optionId === null ? "dismissed" : "answered",
+      resolution: {
+        optionId,
+        optionLabel: optionId,
+        comment: null,
+        by: "user",
+        resolvedAt: "2026-12-08T10:01:30.000Z",
+        delivery: "none",
+        replyIn: null,
+        closedBy: null,
+        dismissReason: null,
+        dismissNote: null,
+      },
+      ...overrides,
+    });
+
+  it("computes the time to answer, whether the pick matched the recommendation, and who closed it", () => {
+    expect(historyRow(closed("merge"))).toMatchObject({
+      answeredAfterSeconds: 90,
+      matchedRecommendation: true,
+      closedBy: "user",
+    });
+    expect(historyRow(closed("reject")).matchedRecommendation).toBe(false);
+    expect(historyRow(closed(null)).matchedRecommendation).toBeNull();
+    expect(historyRow(closed("merge", { recommendation: null })).matchedRecommendation).toBeNull();
+    expect(historyRow(card())).toMatchObject({
+      answeredAfterSeconds: null,
+      matchedRecommendation: null,
+      closedBy: null,
+    });
+  });
+
+  it("infers who closed a card from before closedBy was recorded", () => {
+    const old = closed(null);
+    const as = (status: ForkInboxItem["status"], by: "user" | "poster" | "server", comment = "") =>
+      historyRow({
+        ...old,
+        status,
+        resolution: { ...old.resolution!, by, comment: comment === "" ? null : comment },
+      }).closedBy;
+    expect(as("dismissed", "user")).toBe("user");
+    expect(as("dismissed", "user", "Thread settled")).toBe("about-thread");
+    expect(as("resolved", "poster")).toBe("poster");
+    expect(as("superseded", "poster")).toBe("superseded");
+    expect(as("expired", "server")).toBe("expired");
   });
 });

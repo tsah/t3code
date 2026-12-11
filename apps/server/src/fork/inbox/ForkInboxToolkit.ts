@@ -23,7 +23,7 @@ import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import { type ForkInboxInputError, ForkInboxStore } from "./ForkInboxStore.ts";
-import { isoAt } from "./inboxLogic.ts";
+import { historyBound, isoAt } from "./inboxLogic.ts";
 
 const shared = {
   failure: OrchestratorMcpFailure,
@@ -134,8 +134,12 @@ const InboxGetTool = Tool.make("t3_inbox_get", {
 const InboxListTool = Tool.make("t3_inbox_list", {
   ...shared,
   description:
-    "This thread's Inbox cards (posted by it or answering to it): open ones, and those closed in the last day.",
-  parameters: Schema.Struct({ openOnly: Schema.optional(Schema.Boolean) }),
+    "This thread's Inbox cards (posted by it or answering to it): open ones, and those closed in the last day. With since/until: every card created in that window, oldest first.",
+  parameters: Schema.Struct({
+    openOnly: Schema.optional(Schema.Boolean),
+    since: Schema.optional(Schema.String).annotate({ description: "ISO date or date-time." }),
+    until: Schema.optional(Schema.String).annotate({ description: "ISO date or date-time." }),
+  }),
   success: Schema.Struct({ items: Schema.Array(ForkInboxItem) }),
 })
   .annotate(Tool.Title, "List Inbox cards")
@@ -241,6 +245,9 @@ export const layer = McpToolAccess.toLayer(ForkInboxToolkit, {
             resolvedAt: at,
             delivery: "none",
             replyIn: null,
+            closedBy: "poster",
+            dismissReason: null,
+            dismissNote: null,
           },
         })
         .pipe(Effect.mapError(fromStore));
@@ -254,7 +261,22 @@ export const layer = McpToolAccess.toLayer(ForkInboxToolkit, {
     Effect.gen(function* () {
       const who = yield* caller;
       const inbox = yield* store;
-      const items = yield* inbox.list.pipe(Effect.mapError(fromStore));
+      const bound = (raw: string | undefined, end: boolean) => {
+        if (raw === undefined) return Effect.undefined;
+        const iso = historyBound(raw, end);
+        return iso === null
+          ? Effect.fail(fail("invalid_request", `"${raw}" is not an ISO date or date-time.`))
+          : Effect.succeed(iso);
+      };
+      const historyWanted = input.since !== undefined || input.until !== undefined;
+      const items = historyWanted
+        ? yield* inbox
+            .history({
+              since: yield* bound(input.since, false),
+              until: yield* bound(input.until, true),
+            })
+            .pipe(Effect.mapError(fromStore))
+        : yield* inbox.list.pipe(Effect.mapError(fromStore));
       return {
         items: items.filter(
           (item) => mine(item, who.threadId) && (input.openOnly !== true || item.status === "open"),

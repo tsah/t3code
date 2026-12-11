@@ -5,6 +5,7 @@
 import type {
   EnvironmentId,
   ForkInboxAnswerAction,
+  ForkInboxDismissReason,
   ForkInboxPushSettings,
   ForkInboxPushSubscription,
 } from "@t3tools/contracts";
@@ -31,6 +32,8 @@ export const answer = (input: {
   readonly comment?: string | undefined;
   readonly replyIn?: "thread" | "card" | undefined;
   readonly snoozeUntil?: string | null | undefined;
+  readonly dismissReason?: ForkInboxDismissReason | undefined;
+  readonly dismissNote?: string | undefined;
 }) => answerForRpc(input);
 
 export const pushConfig = Effect.gen(function* () {

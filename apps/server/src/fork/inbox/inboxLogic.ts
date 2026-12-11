@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import {
   type ForkInboxCategory,
   FORK_INBOX_CATEGORY_RANK,
+  forkInboxClosedByOf,
   FORK_INBOX_STRUCTURED_CATEGORIES,
   forkInboxCategoryOf,
   type ForkInboxEntry,
@@ -213,6 +214,7 @@ export const cardFromPost = (input: {
     expiresAt,
     snoozedUntil: null,
     lastTap: null,
+    history: { updates: 0, snoozes: 0 },
     createdAt: input.now,
     updatedAt: input.now,
     resolution: null,
@@ -234,6 +236,7 @@ export const repostOnto = (
         // A snooze is the user's; a new version of the card does not undo it.
         snoozedUntil: existing.snoozedUntil,
         lastTap: existing.lastTap,
+        history: { ...existing.history, updates: existing.history.updates + 1 },
         // A repost naming the card it lands on replaces nothing: the card keeps what it replaced.
         supersedes: fresh.supersedes === existing.id ? existing.supersedes : fresh.supersedes,
         createdAt: existing.createdAt,
@@ -285,6 +288,7 @@ export const applyUpdate = (
     login: update.login === undefined ? item.login : update.login,
     holdsUp: update.holdsUp ?? item.holdsUp,
     expiresAt,
+    history: { ...item.history, updates: item.history.updates + 1 },
     updatedAt: now,
   };
 };
@@ -445,3 +449,33 @@ export const isThreadDone = (
 /** Whether the user put the card away and its time has not come yet. */
 export const isSnoozed = (item: ForkInboxItem, nowMs: number): boolean =>
   item.snoozedUntil !== null && Date.parse(item.snoozedUntil) > nowMs;
+
+/**
+ * A history bound from `2026-12-01` or a full ISO date-time, as ISO. A bare date starts that day
+ * (UTC); as an `end` bound it covers that whole day. Null when it is not a date.
+ */
+export const historyBound = (raw: string, end: boolean): string | null => {
+  const value = raw.trim();
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value);
+  const parsed = DateTime.make(dateOnly ? `${value}T00:00:00.000Z` : value);
+  if (parsed._tag === "None") return null;
+  return DateTime.formatIso(
+    dateOnly && end ? DateTime.add(parsed.value, { days: 1 }) : parsed.value,
+  );
+};
+
+/** A card as `t3 inbox history --json` prints it, with what a retro wants computed. */
+export const historyRow = (item: ForkInboxItem) => {
+  const resolution = item.resolution;
+  const picked = resolution?.optionId ?? null;
+  return {
+    ...item,
+    answeredAfterSeconds:
+      resolution === null
+        ? null
+        : Math.round((Date.parse(resolution.resolvedAt) - Date.parse(item.createdAt)) / 1000),
+    matchedRecommendation:
+      item.recommendation === null || picked === null ? null : picked === item.recommendation,
+    closedBy: forkInboxClosedByOf(item),
+  };
+};

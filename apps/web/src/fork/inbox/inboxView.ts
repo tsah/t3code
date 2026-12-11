@@ -2,7 +2,12 @@
  * Fork-only: the Inbox page's rules, free of React — which card is focused, what a key does, and
  * whether a card's answer can be sent.
  */
-import type { ForkInboxEntry, ForkInboxItem, ForkInboxOption } from "@t3tools/contracts";
+import type {
+  ForkInboxDismissReason,
+  ForkInboxEntry,
+  ForkInboxItem,
+  ForkInboxOption,
+} from "@t3tools/contracts";
 
 export const entryKey = (entry: ForkInboxEntry): string =>
   `${entry.environmentId}:${entry.item.id}`;
@@ -150,6 +155,34 @@ export function snoozeUntil(choice: SnoozeChoice, nowMs: number): Date {
   date.setDate(date.getDate() + days);
   date.setHours(9, 0, 0, 0);
   return date;
+}
+
+export const DISMISS_REASONS: ReadonlyArray<ForkInboxDismissReason> = [
+  "handled",
+  "stale",
+  "not-relevant",
+  "wrong-context",
+];
+
+/** Dismissing asks why, except on info cards, whose button just says they were read. */
+export const asksDismissReason = (item: ForkInboxItem): boolean =>
+  item.status === "open" && item.kind !== "info";
+
+/**
+ * A key in the open dismiss-reason menu: 1–4 pick a reason, Esc dismisses without one (the user
+ * is never held up), `d` closes the menu and keeps the card.
+ */
+export function dismissMenuKey(
+  key: string,
+):
+  | { readonly type: "reason"; readonly reason: ForkInboxDismissReason }
+  | { readonly type: "noReason" }
+  | { readonly type: "cancel" }
+  | null {
+  if (key === "Escape") return { type: "noReason" };
+  if (key === "d") return { type: "cancel" };
+  const reason = /^[1-9]$/.test(key) ? DISMISS_REASONS[Number(key) - 1] : undefined;
+  return reason === undefined ? null : { type: "reason", reason };
 }
 
 /** An open card whose answer has a thread to go to can be annotated. */

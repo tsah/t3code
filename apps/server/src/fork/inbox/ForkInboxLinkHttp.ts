@@ -9,6 +9,7 @@ import {
   FORK_INBOX_LINK_ANSWER_ROUTE,
   FORK_INBOX_LINK_ITEMS_ROUTE,
   ForkInboxAnswerAction,
+  ForkInboxDismissReason,
   ForkInboxReplyIn,
   IsoDateTime,
 } from "@t3tools/contracts";
@@ -66,6 +67,8 @@ const decodeAnswer = Schema.decodeUnknownOption(
     comment: Schema.optional(Schema.String),
     replyIn: Schema.optional(ForkInboxReplyIn),
     snoozeUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
+    dismissReason: Schema.optional(ForkInboxDismissReason),
+    dismissNote: Schema.optional(Schema.String),
   }),
 );
 

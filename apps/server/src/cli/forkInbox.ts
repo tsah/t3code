@@ -3,7 +3,7 @@
  * `t3_inbox_*` tools. Inside an agent's shell, `T3CODE_THREAD_ID` names the thread the card is
  * for, and answers go there unless `--answer-to` says otherwise.
  */
-import { ForkInboxItem, ThreadId } from "@t3tools/contracts";
+import { ForkInboxItem, forkInboxCategoryOf, ThreadId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
@@ -16,6 +16,7 @@ import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
 import { Argument, Command, Flag } from "effect/cli";
 
+import { historyBound, historyRow } from "../fork/inbox/inboxLogic.ts";
 import { projectLocationFlags } from "./config.ts";
 import {
   jsonFlag,
@@ -357,6 +358,61 @@ const listCommand = Command.make("list", {
   ),
 );
 
+const historyDate = (flag: string, value: Option.Option<string>, end: boolean) => {
+  if (Option.isNone(value)) return Effect.succeed({});
+  const iso = historyBound(value.value, end);
+  return iso === null
+    ? Effect.fail(usage(`--${flag} '${value.value}' is not a date (2026-12-01) or ISO date-time.`))
+    : Effect.succeed({ [flag]: iso });
+};
+
+const historyCommand = Command.make("history", {
+  ...projectLocationFlags,
+  since: optionalString("since", "Cards created from this date or ISO date-time on."),
+  until: optionalString(
+    "until",
+    "Cards created before this ISO date-time, or up to the end of this date.",
+  ),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Every card on this machine, any status, oldest first: createdAt, status, closedBy, category, title. --json adds answeredAfterSeconds, matchedRecommendation and closedBy to each card.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const window = {
+        ...(yield* historyDate("since", flags.since, false)),
+        ...(yield* historyDate("until", flags.until, true)),
+      };
+      // Without a bound the tool lists only the last day; from the start covers everything.
+      const args = Object.keys(window).length === 0 ? { since: "1970-01-01" } : window;
+      yield* withThreadTools({ ...flags, clientLabel: "t3 inbox cli" }, (tools) =>
+        tools.call("t3_inbox_list", args, ListResult).pipe(
+          Effect.map(({ items }) => items.map(historyRow)),
+          Effect.flatMap((rows) =>
+            flags.json
+              ? printJson(rows)
+              : Effect.forEach(
+                  rows,
+                  (row) =>
+                    Console.log(
+                      [
+                        row.createdAt,
+                        row.status,
+                        row.closedBy ?? "-",
+                        forkInboxCategoryOf(row),
+                        row.title,
+                      ].join("\t"),
+                    ),
+                  { discard: true },
+                ),
+          ),
+        ),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
 /** Exit codes of `t3 inbox wait`, by how the card ended. */
 const WAIT_EXIT_CODES: Record<string, number> = {
   answered: 0,
@@ -554,6 +610,7 @@ export const inboxCommand = Command.make("inbox").pipe(
     postCommand,
     getCommand,
     listCommand,
+    historyCommand,
     waitCommand,
     updateCommand,
     closeCommand("resolve"),

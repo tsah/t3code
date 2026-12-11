@@ -9,6 +9,8 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   annotationsAnswerText,
   answerBlocker,
+  asksDismissReason,
+  dismissMenuKey,
   canAnnotate,
   entryKey,
   isSnoozed,
@@ -47,6 +49,7 @@ const item = (id: string, overrides: Partial<ForkInboxItem> = {}): ForkInboxItem
   expiresAt: null,
   snoozedUntil: null,
   lastTap: null,
+  history: { updates: 0, snoozes: 0 },
   createdAt: "2026-12-08T10:00:00.000Z",
   updatedAt: "2026-12-08T10:00:00.000Z",
   resolution: null,
@@ -186,5 +189,25 @@ describe("snooze", () => {
     expect(snoozeUntil("nextWeek", new Date(2026, 11, 14, 8, 0).getTime())).toEqual(
       new Date(2026, 11, 21, 9, 0),
     );
+  });
+});
+
+describe("dismiss reasons", () => {
+  it("picks a reason with 1-4, dismisses without one on Esc, and closes the menu on d", () => {
+    expect(dismissMenuKey("1")).toEqual({ type: "reason", reason: "handled" });
+    expect(dismissMenuKey("2")).toEqual({ type: "reason", reason: "stale" });
+    expect(dismissMenuKey("3")).toEqual({ type: "reason", reason: "not-relevant" });
+    expect(dismissMenuKey("4")).toEqual({ type: "reason", reason: "wrong-context" });
+    expect(dismissMenuKey("5")).toBeNull();
+    expect(dismissMenuKey("Escape")).toEqual({ type: "noReason" });
+    expect(dismissMenuKey("d")).toEqual({ type: "cancel" });
+    expect(dismissMenuKey("j")).toBeNull();
+  });
+
+  it("asks why on open cards other than info", () => {
+    expect(asksDismissReason(item("a"))).toBe(true);
+    expect(asksDismissReason(item("b", { kind: "login" }))).toBe(true);
+    expect(asksDismissReason(item("c", { kind: "info" }))).toBe(false);
+    expect(asksDismissReason(item("d", { status: "dismissed" }))).toBe(false);
   });
 });

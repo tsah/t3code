@@ -93,6 +93,11 @@ export class ForkInboxStore extends Context.Service<
     readonly get: (id: string) => Effect.Effect<ForkInboxItem | null, StoreError>;
     /** Open cards and those closed in the last day, after closing any that expired. */
     readonly list: Effect.Effect<ReadonlyArray<ForkInboxItem>, StoreError>;
+    /** Every card created in `[since, until)` (ISO), any status, oldest first. */
+    readonly history: (window: {
+      readonly since?: string | undefined;
+      readonly until?: string | undefined;
+    }) => Effect.Effect<ReadonlyArray<ForkInboxItem>, StoreError>;
     readonly pushSettings: Effect.Effect<ForkInboxPushSettings, StoreError>;
     readonly setPushSettings: (
       settings: ForkInboxPushSettings,
@@ -221,6 +226,9 @@ const make = Effect.gen(function* () {
       resolvedAt: at,
       delivery: "none",
       replyIn: null,
+      closedBy: "expired",
+      dismissReason: null,
+      dismissNote: null,
     },
   });
 
@@ -243,6 +251,9 @@ const make = Effect.gen(function* () {
         resolvedAt: at,
         delivery: "none",
         replyIn: null,
+        closedBy: "superseded",
+        dismissReason: null,
+        dismissNote: null,
       },
     });
   });
@@ -327,6 +338,10 @@ const make = Effect.gen(function* () {
           const next: ForkInboxItem = {
             ...item,
             snoozedUntil: input.until,
+            history:
+              input.until === null
+                ? item.history
+                : { ...item.history, snoozes: item.history.snoozes + 1 },
             updatedAt: yield* nowIso,
           };
           yield* write(next);
@@ -382,6 +397,22 @@ const make = Effect.gen(function* () {
       }),
     )
     .pipe(Effect.withSpan("ForkInboxStore.list"));
+
+  // Generous enough for years of cards; a retro reads a week or a month at a time.
+  const history: ForkInboxStore["Service"]["history"] = Effect.fn("ForkInboxStore.history")(
+    function* (window) {
+      const since = window.since ?? "";
+      const until = window.until ?? "\uffff";
+      const rows = yield* sql<{ readonly data: string }>`
+        SELECT data FROM fork_inbox_items
+        WHERE json_extract(data, '$.createdAt') >= ${since}
+          AND json_extract(data, '$.createdAt') < ${until}
+        ORDER BY json_extract(data, '$.createdAt') ASC
+        LIMIT 5000
+      `.pipe(Effect.mapError(storeError));
+      return yield* rowsToItems(rows);
+    },
+  );
 
   const kvGet = (key: string) =>
     sql<{ readonly value: string }>`SELECT value FROM fork_inbox_kv WHERE key = ${key}`.pipe(
@@ -482,6 +513,7 @@ const make = Effect.gen(function* () {
     reopen,
     get: getUnlocked,
     list,
+    history,
     pushSettings,
     setPushSettings,
     vapidKey,

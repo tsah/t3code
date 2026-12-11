@@ -9,6 +9,7 @@ import {
   FORK_INBOX_LINK_ANSWER_ROUTE,
   FORK_INBOX_LINK_ITEMS_ROUTE,
   type ForkInboxAnswerAction,
+  type ForkInboxDismissReason,
   type ForkInboxEntry,
   ForkInboxItem,
   ForkInboxRefusedError,
@@ -66,6 +67,8 @@ export interface AnswerInput {
   readonly comment?: string | undefined;
   readonly replyIn?: ForkInboxReplyIn | undefined;
   readonly snoozeUntil?: string | null | undefined;
+  readonly dismissReason?: ForkInboxDismissReason | undefined;
+  readonly dismissNote?: string | undefined;
 }
 
 /**
@@ -119,7 +122,8 @@ export const answerLocal = Effect.fn("ForkInbox.answerLocal")(function* (input: 
       );
     }
   }
-  const delivers = input.action !== "dismiss" && item.answerToThreadId !== null;
+  const dismissing = input.action === "dismiss";
+  const delivers = !dismissing && item.answerToThreadId !== null;
   const at = isoAt(yield* Clock.currentTimeMillis);
   const closedItem = yield* store
     .close({
@@ -140,6 +144,9 @@ export const answerLocal = Effect.fn("ForkInbox.answerLocal")(function* (input: 
             : item.answerToThreadId === null
               ? "card"
               : (input.replyIn ?? "thread"),
+        closedBy: "user",
+        dismissReason: dismissing ? (input.dismissReason ?? null) : null,
+        dismissNote: dismissing && input.dismissNote?.trim() ? input.dismissNote.trim() : null,
       },
     })
     .pipe(
@@ -292,6 +299,8 @@ export const answerForRpc = Effect.fn("ForkInbox.answerForRpc")(function* (
       ...(input.comment === undefined ? {} : { comment: input.comment }),
       ...(input.replyIn === undefined ? {} : { replyIn: input.replyIn }),
       ...(input.snoozeUntil === undefined ? {} : { snoozeUntil: input.snoozeUntil }),
+      ...(input.dismissReason === undefined ? {} : { dismissReason: input.dismissReason }),
+      ...(input.dismissNote === undefined ? {} : { dismissNote: input.dismissNote }),
     },
   }).pipe(
     Effect.mapError(() =>
@@ -342,6 +351,9 @@ export const closeCardsOfDoneThreads = Effect.fn("ForkInbox.closeCardsOfDoneThre
           resolvedAt,
           delivery: "none",
           replyIn: null,
+          closedBy: "about-thread",
+          dismissReason: null,
+          dismissNote: null,
         },
       })
       .pipe(Effect.ignore);

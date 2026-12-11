@@ -22,7 +22,7 @@ This is a fork of [T3 Code](https://github.com/pingdotgg/t3code) that adds tools
 
 ## Inbox
 
-`mod+i` opens the Inbox: cards that agents and scripts post when only you can decide or do something. Cards sort by category (sign-ins, merges, alerts, design calls, decisions, info) and send phone notifications by urgency. Merge and design cards always read "area: task" with their risk under the title. You pick an option, comment, annotate the card, or snooze it, and your answer goes to the thread that does the work as your own message. Agents post with the `t3_inbox_*` tools; scripts with `t3 inbox`.
+`mod+i` opens the Inbox: cards that agents and scripts post when only you can decide or do something. Cards sort by category (sign-ins, merges, alerts, design calls, decisions, info) and send phone notifications by urgency. Merge and design cards always read "area: task" with their risk under the title. You pick an option, comment, annotate the card, or snooze it, and your answer goes to the thread that does the work as your own message. Cards are kept, with how they closed and why you dismissed them, for `t3 inbox history`. Agents post with the `t3_inbox_*` tools; scripts with `t3 inbox`.
 
 Code: `apps/web/src/fork/inbox`, `apps/server/src/fork/inbox`, `apps/server/src/cli/forkInbox.ts`. Docs: [Inbox](docs/user/inbox.md).
 

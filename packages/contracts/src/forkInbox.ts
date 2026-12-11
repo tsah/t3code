@@ -124,6 +124,28 @@ export type ForkInboxLogin = typeof ForkInboxLogin.Type;
 export const ForkInboxReplyIn = Schema.Literals(["thread", "card"]);
 export type ForkInboxReplyIn = typeof ForkInboxReplyIn.Type;
 
+/**
+ * Who or what closed a card: the user, its poster, its time running out, the user settling a
+ * thread it belongs to, or a newer card replacing it.
+ */
+export const ForkInboxClosedBy = Schema.Literals([
+  "user",
+  "poster",
+  "expired",
+  "about-thread",
+  "superseded",
+]);
+export type ForkInboxClosedBy = typeof ForkInboxClosedBy.Type;
+
+/** Why the user dismissed a card, when they said. */
+export const ForkInboxDismissReason = Schema.Literals([
+  "handled",
+  "stale",
+  "not-relevant",
+  "wrong-context",
+]);
+export type ForkInboxDismissReason = typeof ForkInboxDismissReason.Type;
+
 export const ForkInboxResolution = Schema.Struct({
   /** The option picked; null for a skip, a dismissal, a comment alone, or a poster's close. */
   optionId: Schema.NullOr(Schema.String),
@@ -135,8 +157,39 @@ export const ForkInboxResolution = Schema.Struct({
   /** Whether the answer went to `answerToThreadId` as the user's message. */
   delivery: Schema.Literals(["sent", "none"]),
   replyIn: Schema.NullOr(ForkInboxReplyIn).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  /** Null on cards closed before it was recorded; see `forkInboxClosedByOf`. */
+  closedBy: Schema.NullOr(ForkInboxClosedBy).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  dismissReason: Schema.NullOr(ForkInboxDismissReason).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  dismissNote: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
 });
 export type ForkInboxResolution = typeof ForkInboxResolution.Type;
+
+/** How often the poster changed an open card (repost or update) and the user snoozed it. */
+export const ForkInboxHistory = Schema.Struct({
+  updates: Schema.Int,
+  snoozes: Schema.Int,
+});
+export type ForkInboxHistory = typeof ForkInboxHistory.Type;
+
+/**
+ * Who closed a card. Cards closed before `closedBy` was recorded are read from their status and
+ * resolution; null when that cannot tell.
+ */
+export const forkInboxClosedByOf = (item: {
+  readonly status: ForkInboxStatus;
+  readonly resolution: ForkInboxResolution | null;
+}): ForkInboxClosedBy | null => {
+  const resolution = item.resolution;
+  if (item.status === "open" || resolution === null) return null;
+  if (resolution.closedBy !== null) return resolution.closedBy;
+  if (item.status === "superseded") return "superseded";
+  if (item.status === "dismissed" && resolution.comment === "Thread settled") return "about-thread";
+  if (resolution.by === "user") return "user";
+  if (resolution.by === "poster") return "poster";
+  return item.status === "expired" ? "expired" : null;
+};
 
 /** The latest pick of a `keepOpen` option. `count` grows with every tap. */
 export const ForkInboxTap = Schema.Struct({
@@ -181,6 +234,9 @@ export const ForkInboxItem = Schema.Struct({
   /** The user put the card away until then; it stays open. Past times mean it is back. */
   snoozedUntil: Schema.NullOr(IsoDateTime).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   lastTap: Schema.NullOr(ForkInboxTap).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  history: ForkInboxHistory.pipe(
+    Schema.withDecodingDefault(Effect.succeed({ updates: 0, snoozes: 0 })),
+  ),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   resolution: Schema.NullOr(ForkInboxResolution),
@@ -265,6 +321,9 @@ export const ForkInboxAnswerInput = Schema.Struct({
   replyIn: Schema.optional(ForkInboxReplyIn),
   /** For `snooze`: when the card comes back; null wakes it now. */
   snoozeUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
+  /** For `dismiss`: why, and an optional note. Nothing is sent to any thread. */
+  dismissReason: Schema.optional(ForkInboxDismissReason),
+  dismissNote: Schema.optional(Schema.String),
 });
 export type ForkInboxAnswerInput = typeof ForkInboxAnswerInput.Type;
 

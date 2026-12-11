@@ -10,6 +10,7 @@ import {
   type ForkInboxEntry,
   type ForkInboxCategory,
   forkInboxCategoryOf,
+  type ForkInboxDismissReason,
   type ForkInboxItem,
   MessageId,
   type ThreadId,
@@ -71,7 +72,10 @@ import {
 import {
   annotationsAnswerText,
   answerBlocker,
+  asksDismissReason,
   canAnnotate,
+  DISMISS_REASONS,
+  dismissMenuKey,
   entryKey,
   isSnoozed,
   SNOOZE_CHOICES,
@@ -253,6 +257,12 @@ function CardDetail({
   snoozeMenuOpen,
   onSnooze,
   onSnoozeChoice,
+  dismissMenu,
+  dismissNote,
+  onDismissReason,
+  onDismissNote,
+  onDismissFinish,
+  onDismissCancel,
 }: {
   entry: ForkInboxEntry;
   selectedOptionId: string | null;
@@ -274,6 +284,14 @@ function CardDetail({
   /** Opens the snooze choices, or wakes a snoozed card. */
   onSnooze: () => void;
   onSnoozeChoice: (choice: SnoozeChoice) => void;
+  /** The dismiss-reason menu, while open: the reason picked so far. */
+  dismissMenu: { readonly reason: ForkInboxDismissReason | null } | null;
+  dismissNote: string;
+  onDismissReason: (reason: ForkInboxDismissReason) => void;
+  onDismissNote: (text: string) => void;
+  /** Dismisses with the reason picked so far, and the note when `withNote`. */
+  onDismissFinish: (withNote: boolean) => void;
+  onDismissCancel: () => void;
 }) {
   const gt = useGT();
   const kindLabel = useKindLabel();
@@ -289,6 +307,20 @@ function CardDetail({
     item.lastTap === null
       ? null
       : (item.options.find((candidate) => candidate.id === item.lastTap?.optionId) ?? null);
+  const dismissReasonLabel = (reason: ForkInboxDismissReason) =>
+    reason === "handled"
+      ? gt`Already handled`
+      : reason === "stale"
+        ? gt`Stale`
+        : reason === "not-relevant"
+          ? gt`Not relevant`
+          : gt`Wrong context`;
+  const onDismissNoteKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter" || event.key === "Escape") {
+      event.preventDefault();
+      onDismissFinish(event.key === "Enter");
+    }
+  };
   const snoozeChoiceLabel = (choice: SnoozeChoice) =>
     choice === "later"
       ? gt`In 3 hours`
@@ -530,6 +562,62 @@ function CardDetail({
           ) : null}
         </div>
       )}
+      {open && dismissMenu !== null ? (
+        <div className="flex flex-wrap items-center gap-2 border-t pt-4 text-sm">
+          {dismissMenu.reason === null ? (
+            <>
+              <span className="text-muted-foreground">
+                <T>Dismiss because</T>
+              </span>
+              {DISMISS_REASONS.map((reason, index) => (
+                <Button
+                  key={reason}
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => onDismissReason(reason)}
+                >
+                  <Kbd>{index + 1}</Kbd>
+                  {dismissReasonLabel(reason)}
+                </Button>
+              ))}
+              <Button
+                variant="ghost-muted"
+                size="sm"
+                disabled={busy}
+                onClick={() => onDismissFinish(false)}
+              >
+                <T>No reason</T>
+                <Kbd>Esc</Kbd>
+              </Button>
+              <Button variant="ghost-muted" size="sm" onClick={onDismissCancel}>
+                <T>Cancel</T>
+                <Kbd>d</Kbd>
+              </Button>
+            </>
+          ) : (
+            <>
+              <span className="text-muted-foreground">
+                {dismissReasonLabel(dismissMenu.reason)}
+              </span>
+              <Input
+                className="min-w-48 flex-1"
+                autoFocus
+                value={dismissNote}
+                disabled={busy}
+                placeholder={gt`Note (optional). Enter dismisses.`}
+                aria-label={gt`Dismiss note`}
+                onChange={(event) => onDismissNote(event.target.value)}
+                onKeyDown={onDismissNoteKey}
+              />
+              <Button size="sm" disabled={busy} onClick={() => onDismissFinish(true)}>
+                <T>Dismiss</T>
+                <Kbd>↵</Kbd>
+              </Button>
+            </>
+          )}
+        </div>
+      ) : null}
       {open ? (
         <div className="flex flex-wrap items-center gap-2 border-t pt-4 text-sm">
           {snoozedUntil !== null ? (
@@ -789,6 +877,11 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
   const [listOpen, setListOpen] = useState(false);
   const [annotatingKey, setAnnotatingKey] = useState<string | null>(null);
   const [snoozeMenuKey, setSnoozeMenuKey] = useState<string | null>(null);
+  const [dismissMenu, setDismissMenu] = useState<{
+    readonly key: string;
+    readonly reason: ForkInboxDismissReason | null;
+  } | null>(null);
+  const [dismissNote, setDismissNote] = useState("");
   const nowMs = useInboxClock();
   const cardPaneRef = useRef<HTMLElement | null>(null);
   const commentRef = useRef<HTMLTextAreaElement | null>(null);
@@ -838,7 +931,12 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
   const run = async (
     entry: ForkInboxEntry,
     action: "answer" | "skip" | "dismiss",
-    options: { readonly annotations?: string; readonly openThread?: boolean } = {},
+    options: {
+      readonly annotations?: string;
+      readonly openThread?: boolean;
+      readonly dismissReason?: ForkInboxDismissReason | null;
+      readonly dismissNote?: string;
+    } = {},
   ) => {
     const key = entryKey(entry);
     const optionId = picks.get(key);
@@ -863,6 +961,12 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
         // With a comment, where the user will read the reply: the thread they open, or a card.
         ...(action === "answer" && comment.trim() !== "" && !keepsOpen
           ? { replyIn: options.openThread === true && threadOf(entry) !== null ? "thread" : "card" }
+          : {}),
+        ...(action === "dismiss" && options.dismissReason
+          ? { dismissReason: options.dismissReason }
+          : {}),
+        ...(action === "dismiss" && options.dismissNote?.trim()
+          ? { dismissNote: options.dismissNote.trim() }
           : {}),
       },
     });
@@ -917,12 +1021,39 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
     appAtomRegistry.refresh(forkInboxList({ environmentId: localEnvironmentId, input: {} }));
   };
 
+  /** Asks why before dismissing, except on cards that are only read. */
+  const startDismiss = (entry: ForkInboxEntry) => {
+    if (!asksDismissReason(entry.item)) {
+      void run(entry, "dismiss");
+      return;
+    }
+    setSnoozeMenuKey(null);
+    setDismissNote("");
+    setDismissMenu({ key: entryKey(entry), reason: null });
+  };
+
+  const finishDismiss = (entry: ForkInboxEntry, withNote: boolean) => {
+    const reason = dismissMenu?.key === entryKey(entry) ? dismissMenu.reason : null;
+    setDismissMenu(null);
+    pageRef.current?.focus();
+    void run(entry, "dismiss", {
+      dismissReason: reason,
+      ...(withNote ? { dismissNote } : {}),
+    });
+  };
+
+  const cancelDismiss = () => {
+    setDismissMenu(null);
+    pageRef.current?.focus();
+  };
+
   const toggleSnooze = (entry: ForkInboxEntry) => {
     if (isSnoozed(entry.item, nowMs)) {
       void snooze(entry, null);
       return;
     }
     const key = entryKey(entry);
+    setDismissMenu(null);
     setSnoozeMenuKey((current) => (current === key ? null : key));
   };
 
@@ -944,6 +1075,21 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
     if (annotatingKey !== null) return;
     const target = event.target as HTMLElement;
     if (target.closest("textarea, input, [contenteditable=true]")) return;
+    if (
+      focused !== null &&
+      dismissMenu?.key === entryKey(focused) &&
+      !event.metaKey &&
+      !event.ctrlKey
+    ) {
+      const menu = dismissMenuKey(event.key);
+      if (menu !== null) {
+        event.preventDefault();
+        if (menu.type === "cancel") cancelDismiss();
+        else if (menu.type === "noReason") finishDismiss(focused, false);
+        else setDismissMenu({ key: entryKey(focused), reason: menu.reason });
+        return;
+      }
+    }
     if (
       focused !== null &&
       snoozeMenuKey === entryKey(focused) &&
@@ -1025,7 +1171,7 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
       case "dismiss":
         if (focused.item.status !== "open") return;
         event.preventDefault();
-        void run(focused, "dismiss");
+        startDismiss(focused);
         return;
       case "openThread": {
         const threadId = threadOf(focused);
@@ -1130,7 +1276,7 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
                       void run(focused, "answer", { openThread: openThreadAfter })
                     }
                     onSkip={() => void run(focused, "skip")}
-                    onDismiss={() => void run(focused, "dismiss")}
+                    onDismiss={() => startDismiss(focused)}
                     onOpenThread={
                       focusedThread === null
                         ? null
@@ -1143,6 +1289,12 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
                     snoozeMenuOpen={snoozeMenuKey === entryKey(focused)}
                     onSnooze={() => toggleSnooze(focused)}
                     onSnoozeChoice={(choice) => void snooze(focused, snoozeUntil(choice, nowMs))}
+                    dismissMenu={dismissMenu?.key === entryKey(focused) ? dismissMenu : null}
+                    dismissNote={dismissNote}
+                    onDismissReason={(reason) => setDismissMenu({ key: entryKey(focused), reason })}
+                    onDismissNote={setDismissNote}
+                    onDismissFinish={(withNote) => finishDismiss(focused, withNote)}
+                    onDismissCancel={cancelDismiss}
                   />
                 </>
               )}

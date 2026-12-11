@@ -40,7 +40,7 @@ Posters give `area`, `task` and `risk` instead of a title (`--area`, `--task`, `
 | `a`                 | Annotate the card (below)                                                                             |
 | `z`                 | Snooze the card (then `1` in 3 hours, `2` tomorrow 9:00, `3` Monday 9:00); on a snoozed card, wake it |
 | `s`                 | Skip (the thread is told you skipped)                                                                 |
-| `d`                 | Dismiss any open card, including decisions (nothing is sent)                                          |
+| `d`                 | Dismiss any open card, including decisions (nothing is sent); asks why, see [History](#history)       |
 | `o`                 | Open the card's thread                                                                                |
 | `g`                 | Open a login card's approval page                                                                     |
 | `b`                 | Show or hide the card list (on the right; hidden when the page opens)                                 |
@@ -50,6 +50,21 @@ The card list opens on the right with `b` or the **Cards** button, and is hidden
 ## Snooze
 
 `z` (or **Snooze**) puts an open card away until later: in 3 hours, tomorrow at 9:00, or on Monday at 9:00 (this device's time). A snoozed card stays open but leaves the list and the sidebar count. It waits under **Snoozed**, where you can open it and wake it early with `z`. When its time comes it returns to the list, and a decision or login card notifies your phone again. Agents still see it as open.
+
+## History
+
+Cards are never deleted. `t3 inbox history` lists every card on this machine, any status, oldest first, for a look back over what came in and how it ended (a weekly retro, say). Nothing about it goes back to any thread.
+
+- `--since <date>` and `--until <date>` take `2026-12-01` or a full ISO date-time and pick cards by when they were posted. A bare `--until` date includes that whole day (UTC). Without either, every card.
+- Each line: posted at, status, who closed it, category, title.
+- `--json` prints an array of full cards, each with `history` (`updates`: how often its poster reposted or updated it while open; `snoozes`), its `resolution` (with `closedBy`, `dismissReason`, `dismissNote`), and three computed fields:
+  - `closedBy`: `user`, `poster`, `expired`, `about-thread` (you settled, archived or deleted a thread it belongs to) or `superseded`; null while open. Cards closed before this was recorded get it from their status.
+  - `answeredAfterSeconds`: from posting to closing; null while open.
+  - `matchedRecommendation`: whether the option you picked was the one recommended; null without both.
+
+Dismissing a card (`d` or **Dismiss**) asks why: `1` already handled, `2` stale, `3` not relevant, `4` wrong context. After a reason you can type a one-line note; `Enter` dismisses. `Esc` dismisses without a reason (or, in the note, without a note), and `d` again keeps the card. Info cards (**Got it**, **Read**) close without asking.
+
+Agents read the same history with `t3_inbox_list` and `since`/`until`; a thread sees only its own cards.
 
 ## Annotate a card
 
@@ -77,6 +92,7 @@ Every command takes `--base-dir` like other `t3` commands and talks to the runni
 | `t3 inbox post`         | Post a card. Prints its id (`--json` prints the card).                                                                                                                                                                                                                                                         |
 | `t3 inbox get <id>`     | Print the card as JSON.                                                                                                                                                                                                                                                                                        |
 | `t3 inbox list`         | Every card on this machine: open ones and those closed in the last day. `--open` for open ones only (snoozed included), `--thread <id>` for cards posted from, answering to, or about that thread, `--json` for the full cards. Run it before settling a thread so you don't dismiss someone else's open card. |
+| `t3 inbox history`      | Every card ever posted here, oldest first; `--since`, `--until`, `--json`. See [History](#history).                                                                                                                                                                                                            |
 | `t3 inbox wait <id>`    | Block until the card closes (`--timeout <seconds>`). Prints the answer. With `--until-tap`, also returns when a keep-open button is picked after the wait began (or after `--after-tap <count>`), printing the option id.                                                                                      |
 | `t3 inbox update <id>`  | Change `--title` (or `--area`, `--task` and the risk flags on merge and design cards), `--body`, `--login-url`, `--login-code`, `--expires-in`; `--clear-login`; replace buttons with `--option` (repeatable) or remove them with `--no-options`.                                                              |
 | `t3 inbox resolve <id>` | Close it as done (`--note`). Use when the thing it waited for happened.                                                                                                                                                                                                                                        |

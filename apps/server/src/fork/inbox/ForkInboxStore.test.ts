@@ -39,6 +39,9 @@ it.effect(
       expect(again.id).toBe(first.id);
       expect(again.title).toBe("Merge PR 42 (rebased)?");
       expect(again.createdAt).toBe(first.createdAt);
+      expect(again.history).toEqual({ updates: 1, snoozes: 0 });
+      const updated = yield* store.update({ id: first.id, body: "CI is green." });
+      expect(updated.history).toEqual({ updates: 2, snoozes: 0 });
 
       const replacement = yield* store.post({
         post: { ...decision, title: "Merge PR 43?", supersedes: first.id },
@@ -47,6 +50,7 @@ it.effect(
       });
       expect(replacement.id).not.toBe(first.id);
       expect((yield* store.get(first.id))?.status).toBe("superseded");
+      expect((yield* store.get(first.id))?.resolution?.closedBy).toBe("superseded");
       const open = (yield* store.list).filter((item) => item.status === "open");
       expect(open.map((item) => item.id)).toEqual([replacement.id]);
     }).pipe(Effect.provide(freshStore())),
@@ -71,6 +75,7 @@ it.effect("an expired card closes when listed, and a closed card refuses a secon
     const listed = (yield* store.list).find((item) => item.id === login.id);
     expect(listed?.status).toBe("expired");
     expect(listed?.resolution?.by).toBe("server");
+    expect(listed?.resolution?.closedBy).toBe("expired");
     const second = yield* store
       .close({
         id: login.id,
@@ -83,6 +88,9 @@ it.effect("an expired card closes when listed, and a closed card refuses a secon
           resolvedAt: "2026-12-08T10:00:00.000Z",
           delivery: "none",
           replyIn: null,
+          closedBy: "poster",
+          dismissReason: null,
+          dismissNote: null,
         },
       })
       .pipe(Effect.flip);
@@ -171,6 +179,8 @@ it.effect(
         optionId: "reject",
         comment: "Tests are red.",
         by: "user",
+        closedBy: "user",
+        dismissReason: null,
         delivery: "sent",
       });
       expect(sends).toHaveLength(1);
@@ -217,7 +227,25 @@ it.effect("a failed send opens the card again; a dismissal sends nothing", () =>
     });
     const dismissed = yield* answerLocal({ id: info.id, action: "dismiss" });
     expect(dismissed.status).toBe("dismissed");
-    expect(dismissed.resolution?.delivery).toBe("none");
+    expect(dismissed.resolution).toMatchObject({
+      delivery: "none",
+      closedBy: "user",
+      dismissReason: null,
+      dismissNote: null,
+    });
+
+    const stale = yield* answerLocal({
+      id: card.id,
+      action: "dismiss",
+      dismissReason: "stale",
+      dismissNote: "  PR was closed upstream. ",
+    });
+    expect((yield* store.get(stale.id))?.resolution).toMatchObject({
+      closedBy: "user",
+      dismissReason: "stale",
+      dismissNote: "PR was closed upstream.",
+      delivery: "none",
+    });
     expect(sends).toHaveLength(0);
   }).pipe(Effect.provide(Layer.merge(freshStore(), threadsLayer(sends, failSend))));
 });
@@ -271,6 +299,7 @@ it.effect(
         by: "user",
         delivery: "none",
         replyIn: null,
+        closedBy: "about-thread",
       });
     }).pipe(Effect.provide(Layer.merge(freshStore(), threads)));
   },
@@ -299,9 +328,12 @@ it.effect("a snooze keeps the card open, survives a repost, and wakes with null"
       answerToThreadId: worker,
     });
     expect(reposted.snoozedUntil).toBe(until);
+    expect(reposted.history).toEqual({ updates: 1, snoozes: 1 });
 
     const woken = yield* answerLocal({ id: card.id, action: "snooze", snoozeUntil: null });
     expect(woken.snoozedUntil).toBeNull();
+    // Waking is not a snooze.
+    expect(woken.history.snoozes).toBe(1);
     // A snooze sends nothing to the thread.
     expect(sends).toEqual([]);
   }).pipe(Effect.provide(Layer.merge(freshStore(), threadsLayer(sends, { value: false }))));
@@ -337,3 +369,47 @@ it.effect("a keep-open option records a tap and leaves the card open, sending no
     expect(swapped.lastTap?.count).toBe(2);
   }).pipe(Effect.provide(Layer.merge(freshStore(), threadsLayer(sends, { value: false }))));
 });
+
+it.effect("history returns every card created in the window, any status, oldest first", () =>
+  Effect.gen(function* () {
+    const store = yield* ForkInboxStore;
+    const post = (title: string) =>
+      store.post({ post: { kind: "info", title }, sourceThreadId: null, answerToThreadId: null });
+    // Tests run on a test clock that starts at the epoch.
+    const first = yield* post("Day 0");
+    yield* TestClock.adjust("1 day");
+    const second = yield* post("Day 1");
+    yield* store.close({
+      id: second.id,
+      status: "resolved",
+      resolution: {
+        optionId: null,
+        optionLabel: null,
+        comment: null,
+        by: "poster",
+        resolvedAt: "1970-01-02T00:00:01.000Z",
+        delivery: "none",
+        replyIn: null,
+        closedBy: "poster",
+        dismissReason: null,
+        dismissNote: null,
+      },
+    });
+    yield* TestClock.adjust("1 day");
+    const third = yield* post("Day 2");
+    const titles = (items: ReadonlyArray<{ readonly title: string }>) =>
+      items.map((item) => item.title);
+    expect(titles(yield* store.history({}))).toEqual(["Day 0", "Day 1", "Day 2"]);
+    expect(
+      titles(
+        yield* store.history({
+          since: "1970-01-02T00:00:00.000Z",
+          until: "1970-01-03T00:00:00.000Z",
+        }),
+      ),
+    ).toEqual(["Day 1"]);
+    expect((yield* store.history({ since: second.createdAt }))[0]?.status).toBe("resolved");
+    expect(titles(yield* store.history({ until: third.createdAt }))).toEqual(["Day 0", "Day 1"]);
+    expect(first.history).toEqual({ updates: 0, snoozes: 0 });
+  }).pipe(Effect.provide(freshStore())),
+);
