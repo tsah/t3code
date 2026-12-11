@@ -339,34 +339,24 @@ it.effect("a snooze keeps the card open, survives a repost, and wakes with null"
   }).pipe(Effect.provide(Layer.merge(freshStore(), threadsLayer(sends, { value: false }))));
 });
 
-it.effect("a keep-open option records a tap and leaves the card open, sending nothing", () => {
+it.effect("a legacy keep-open choice closes the card and delivers the answer once", () => {
   const sends: Array<Record<string, unknown>> = [];
   return Effect.gen(function* () {
     const store = yield* ForkInboxStore;
+    const legacy = { id: "wait", label: "Keep waiting", keepOpen: true };
     const card = yield* store.post({
-      post: {
-        kind: "decision",
-        title: "AWS sign-in: prod admin",
-        options: [{ id: "start", label: "Start sign-in", style: "primary", keepOpen: true }],
-      },
+      post: { ...decision, options: [legacy] },
       sourceThreadId: worker,
       answerToThreadId: worker,
     });
-    const first = yield* answerLocal({ id: card.id, action: "answer", optionId: "start" });
-    expect(first.status).toBe("open");
-    expect(first.lastTap?.optionId).toBe("start");
-    expect(first.lastTap?.count).toBe(1);
-    const second = yield* answerLocal({ id: card.id, action: "answer", optionId: "start" });
-    expect(second.lastTap?.count).toBe(2);
-    expect(sends).toEqual([]);
-
-    const swapped = yield* store.update({
-      id: card.id,
-      options: [],
-      login: { url: "https://device.sso.example/", code: "ABCD-EFGH" },
+    const answer = answerLocal({ id: card.id, action: "answer", optionId: "wait" });
+    yield* answer;
+    expect(yield* store.get(card.id)).toMatchObject({
+      status: "answered",
+      resolution: { optionId: "wait", delivery: "sent" },
     });
-    expect(swapped.options).toEqual([]);
-    expect(swapped.lastTap?.count).toBe(2);
+    expect((yield* Effect.result(answer))._tag).toBe("Failure");
+    expect(sends).toHaveLength(1);
   }).pipe(Effect.provide(Layer.merge(freshStore(), threadsLayer(sends, { value: false }))));
 });
 

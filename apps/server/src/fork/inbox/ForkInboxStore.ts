@@ -90,11 +90,6 @@ export class ForkInboxStore extends Context.Service<
       readonly id: string;
       readonly until: string | null;
     }) => Effect.Effect<ForkInboxItem, StoreError | InputError>;
-    /** Records a tap on a `keepOpen` option; the card stays open. */
-    readonly tap: (input: {
-      readonly id: string;
-      readonly optionId: string;
-    }) => Effect.Effect<ForkInboxItem, StoreError | InputError>;
     /** Opens a card again after its answer could not be delivered. */
     readonly reopen: (id: string) => Effect.Effect<void, StoreError>;
     readonly get: (id: string) => Effect.Effect<ForkInboxItem | null, StoreError>;
@@ -382,23 +377,6 @@ const make = Effect.gen(function* () {
       )
       .pipe(Effect.withSpan("ForkInboxStore.snooze"));
 
-  const tap: ForkInboxStore["Service"]["tap"] = (input) =>
-    writes
-      .withPermits(1)(
-        Effect.gen(function* () {
-          const item = yield* openItem(input.id);
-          const at = yield* nowIso;
-          const next: ForkInboxItem = {
-            ...item,
-            lastTap: { optionId: input.optionId, at, count: (item.lastTap?.count ?? 0) + 1 },
-            updatedAt: at,
-          };
-          yield* write(next);
-          return next;
-        }),
-      )
-      .pipe(Effect.withSpan("ForkInboxStore.tap"));
-
   const reopen: ForkInboxStore["Service"]["reopen"] = (id) =>
     writes.withPermits(1)(
       Effect.gen(function* () {
@@ -541,7 +519,6 @@ const make = Effect.gen(function* () {
     update,
     close,
     snooze,
-    tap,
     reopen,
     get: getUnlocked,
     list,

@@ -302,11 +302,6 @@ function CardDetail({
   const answerable = isAnswerable(item);
   const option = item.options.find((candidate) => candidate.id === selectedOptionId) ?? null;
   const blocker = answerBlocker(item, option, comment);
-  // Once the poster replaces the tapped button, the card has moved on.
-  const tappedOption =
-    item.lastTap === null
-      ? null
-      : (item.options.find((candidate) => candidate.id === item.lastTap?.optionId) ?? null);
   const dismissReasonLabel = (reason: ForkInboxDismissReason) =>
     reason === "handled"
       ? gt`Already handled`
@@ -378,12 +373,6 @@ function CardDetail({
         <div className="text-sm">
           <ChatMarkdown cwd={undefined} text={item.body} environmentId={entry.environmentId} />
         </div>
-      ) : null}
-
-      {tappedOption !== null && open ? (
-        <p className="text-muted-foreground text-sm">
-          {gt`You picked ${{ option: tappedOption.label }} ${{ when: formatRelativeTimeLabel(item.lastTap?.at ?? item.updatedAt) }}. This card updates when it is ready.`}
-        </p>
       ) : null}
 
       {item.login !== null && open ? (
@@ -946,8 +935,6 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
       .join("\n\n");
     const option = entry.item.options.find((candidate) => candidate.id === optionId) ?? null;
     if (action === "answer" && answerBlocker(entry.item, option, comment) !== null) return;
-    // A keep-open option wakes the poster's script; the card stays, to be updated by it.
-    const keepsOpen = action === "answer" && option?.keepOpen === true;
     setBusyKey(key);
     setErrors((current) => setIn(current, key, undefined));
     const result = await answerCommand({
@@ -960,7 +947,7 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
         ...(action === "answer" && option !== null ? { optionId: option.id } : {}),
         ...(action !== "dismiss" && comment.trim() !== "" ? { comment } : {}),
         // With a comment, where the user will read the reply: the thread they open, or a card.
-        ...(action === "answer" && comment.trim() !== "" && !keepsOpen
+        ...(action === "answer" && comment.trim() !== ""
           ? { replyIn: options.openThread === true && threadOf(entry) !== null ? "thread" : "card" }
           : {}),
         ...(action === "dismiss" && options.dismissReason
@@ -973,13 +960,13 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
     });
     setBusyKey(null);
     if (result._tag === "Success") {
-      setFocusKey(keepsOpen ? key : nextOpenAfter(openEntries, key));
+      setFocusKey(nextOpenAfter(openEntries, key));
       setPicks((current) => setIn(current, key, undefined));
       setComments((current) => setIn(current, key, undefined));
       if (options.annotations !== undefined) discardAnnotations(annotateDraftKey(entry));
       const threadId = threadOf(entry);
       // Only a comment or annotations start a discussion worth following in the thread.
-      if (!keepsOpen && options.openThread === true && comment.trim() !== "" && threadId !== null) {
+      if (options.openThread === true && comment.trim() !== "" && threadId !== null) {
         openThread(entry.environmentId, threadId);
       } else {
         pageRef.current?.focus();

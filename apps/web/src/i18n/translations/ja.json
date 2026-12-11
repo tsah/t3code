@@ -22253,13 +22253,6 @@
   "d4b54aa5a7449f05": "In 3 hours",
   "adc443008282f6bd": "Tomorrow 9:00",
   "08ee1b10eb80fddd": "Monday 9:00",
-  "d39a9e93dd595508": [
-    "You picked ",
-    ["option"],
-    " ",
-    ["when"],
-    ". This card updates when it is ready."
-  ],
   "46701696fe532a4a": "Say why (required). ⌘/Ctrl+Enter: the agent replies in the thread, which opens. Add Shift: it replies on a new card and you stay here.",
   "28a5f004f8ad4585": "Comment (optional). ⌘/Ctrl+Enter: the agent replies in the thread, which opens. Add Shift: it replies on a new card and you stay here.",
   "d60579aa279b8176": "Pick an option or write a comment.",

@@ -114,7 +114,7 @@ Every command takes `--base-dir` like other `t3` commands and talks to the runni
 | `t3 inbox get <id>`     | Print the card as JSON.                                                                                                                                                                                                                                                                                        |
 | `t3 inbox list`         | Every card on this machine: open ones and those closed in the last day. `--open` for open ones only (snoozed included), `--thread <id>` for cards posted from, answering to, or about that thread, `--json` for the full cards. Run it before settling a thread so you don't dismiss someone else's open card. |
 | `t3 inbox history`      | Every card ever posted here, oldest first; `--since`, `--until`, `--json`. See [History](#history).                                                                                                                                                                                                            |
-| `t3 inbox wait <id>`    | Block until the card closes (`--timeout <seconds>`). Prints the answer. With `--until-tap`, also returns when a keep-open button is picked after the wait began (or after `--after-tap <count>`), printing the option id.                                                                                      |
+| `t3 inbox wait <id>`    | Block until the card closes (`--timeout <seconds>`). Prints the answer.                                                                                                                                                                                                                                        |
 | `t3 inbox update <id>`  | Change `--title` (or `--area`, `--task` and the risk flags on merge and design cards), `--body`, `--login-url`, `--login-code`, `--expires-in`; `--clear-login`; replace buttons with `--option` (repeatable) or remove them with `--no-options`.                                                              |
 | `t3 inbox resolve <id>` | Close it as done (`--note`). Use when the thing it waited for happened.                                                                                                                                                                                                                                        |
 | `t3 inbox expire <id>`  | Close it as expired (`--note`). Use when a login code lapses.                                                                                                                                                                                                                                                  |
@@ -124,7 +124,7 @@ Every command takes `--base-dir` like other `t3` commands and talks to the runni
 - `--kind decision|question|login|info` is required. Every card but merge and design also needs `--title`.
 - `--category report|login|merge|alert|design|decision|info`: the card's place in the list and how it notifies (also on `update`). Default: `login` for login cards, `info` for info cards, else `decision`.
 - `--body <markdown>`; `--body -` reads stdin.
-- `--option id:label[:primary|danger][:comment][:keep-open]`, repeat up to 9. `comment` means the user must say why. `keep-open` makes a button that only wakes your script: picking it records `lastTap` (`optionId`, `at`, `count`), keeps the card open, and sends nothing to any thread. The card shows "You picked …" until you update it.
+- `--option id:label[:primary|danger][:comment]`, repeat up to 9. `comment` means the user must say why. Every submitted choice closes the card. To request sign-in after a user chooses Start, post a separate login card.
 - `--recommend <option id>`, `--link label=url` (repeatable).
 - `--login-url`, `--login-code` for a login card (the url is required).
 - `--answer-to <thread id>`: the thread that receives the answer. Default `$T3CODE_THREAD_ID`, which agent shells have set. `--answer-to none` only records the answer.
@@ -144,21 +144,6 @@ Every command takes `--base-dir` like other `t3` commands and talks to the runni
 | 4    | expired or superseded               |
 | 5    | still open when `--timeout` ran out |
 | 1    | error (unknown card, server down)   |
-
-### Start-then-sign-in example
-
-A card that waits for the user before creating a short-lived code, then turns into the sign-in card on the same id:
-
-```sh
-id=$(t3 inbox post --kind decision --title "AWS sign-in: prod admin" --body "$REASON" \
-  --option start:"Start sign-in":primary:keep-open --about-thread "$T3CODE_THREAD_ID")
-t3 inbox wait "$id" --until-tap          # prints: start
-t3 inbox update "$id" --no-options --login-url "$VERIFY_URL" --login-code "$USER_CODE" \
-  --expires-in 600
-# signed in:   t3 inbox resolve "$id"
-# code lapsed: t3 inbox update "$id" --clear-login --option start:"Start sign-in":primary:keep-open
-#              then wait --until-tap again
-```
 
 ### Login script example
 

@@ -34,8 +34,8 @@ const item = (id: string, overrides: Partial<ForkInboxItem> = {}): ForkInboxItem
   risk: null,
   body: "",
   options: [
-    { id: "merge", label: "Merge", style: "primary", requiresComment: false, keepOpen: false },
-    { id: "reject", label: "Reject", style: "danger", requiresComment: true, keepOpen: false },
+    { id: "merge", label: "Merge", style: "primary", requiresComment: false },
+    { id: "reject", label: "Reject", style: "danger", requiresComment: true },
   ],
   recommendation: null,
   links: [],
@@ -50,7 +50,6 @@ const item = (id: string, overrides: Partial<ForkInboxItem> = {}): ForkInboxItem
   subjectVersion: null,
   expiresAt: null,
   snoozedUntil: null,
-  lastTap: null,
   history: { updates: 0, snoozes: 0 },
   createdAt: "2026-12-08T10:00:00.000Z",
   updatedAt: "2026-12-08T10:00:00.000Z",

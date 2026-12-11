@@ -71,13 +71,11 @@ const readBody = (value: Option.Option<string>) =>
         )
       : Effect.succeed(value.value);
 
-/** `id:label[:primary|danger][:comment][:keep-open]` */
+/** `id:label[:primary|danger][:comment]` */
 const parseOption = (raw: string) => {
   const [id, label, ...rest] = raw.split(":");
   if (!id?.trim() || !label?.trim()) {
-    return Effect.fail(
-      usage(`--option '${raw}' is not id:label[:primary|danger][:comment][:keep-open].`),
-    );
+    return Effect.fail(usage(`--option '${raw}' is not id:label[:primary|danger][:comment].`));
   }
   const style = rest.find((part) => part === "primary" || part === "danger" || part === "default");
   return Effect.succeed({
@@ -85,7 +83,6 @@ const parseOption = (raw: string) => {
     label: label.trim(),
     ...(style === undefined ? {} : { style }),
     ...(rest.includes("comment") ? { requiresComment: true } : {}),
-    ...(rest.includes("keep-open") ? { keepOpen: true } : {}),
   });
 };
 
@@ -464,37 +461,18 @@ const waitCommand = Command.make("wait", {
     ),
     Flag.optional,
   ),
-  untilTap: Flag.Boolean("until-tap").pipe(
-    Flag.withDescription(
-      "Also return when the user taps a keep-open option: prints its id (exit 0). Taps from before the wait do not count.",
-    ),
-    Flag.withDefault(false),
-  ),
-  afterTap: Flag.Int("after-tap").pipe(
-    Flag.withDescription(
-      "With --until-tap: return once lastTap.count is above this, instead of the count when the wait started.",
-    ),
-    Flag.optional,
-  ),
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Wait until the card closes (or, with --until-tap, is tapped). Exit 0: answered or resolved (prints the answer), or tapped (prints the option id). 3: skipped or dismissed. 4: expired or superseded. 5: --timeout passed.",
+    "Wait until the card closes. Exit 0: answered or resolved (prints the answer). 3: skipped or dismissed. 4: expired or superseded. 5: --timeout passed.",
   ),
   Command.withHandler((flags) =>
     withThreadTools({ ...flags, clientLabel: "t3 inbox cli" }, (tools) =>
       Effect.gen(function* () {
         const startMs = yield* Clock.currentTimeMillis;
         const deadline = Option.map(flags.timeout, (seconds) => startMs + seconds * 1000);
-        let tapsBefore = Option.getOrUndefined(flags.afterTap);
         while (true) {
           const { item } = yield* tools.call("t3_inbox_get", { id: flags.id }, ItemResult);
-          const tap = item.lastTap;
-          tapsBefore ??= tap?.count ?? 0;
-          if (flags.untilTap && item.status === "open" && tap !== null && tap.count > tapsBefore) {
-            if (flags.json) return yield* printJson(item);
-            return yield* Console.log(tap.optionId);
-          }
           if (item.status !== "open") {
             const code = WAIT_EXIT_CODES[item.status] ?? 4;
             if (code === 0) return yield* printItem(item, flags.json);
@@ -570,7 +548,7 @@ const updateCommand = Command.make("update", {
   ),
   option: Flag.String("option").pipe(
     Flag.withDescription(
-      "Replace the buttons: id:label[:primary|danger][:comment][:keep-open]. Repeat for more.",
+      "Replace the buttons: id:label[:primary|danger][:comment]. Repeat for more.",
     ),
     Flag.atLeast(0),
   ),

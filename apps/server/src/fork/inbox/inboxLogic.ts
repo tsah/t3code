@@ -58,7 +58,6 @@ const normalizeOptions = (
       label: option.label,
       style: option.style ?? "default",
       requiresComment: option.requiresComment ?? false,
-      keepOpen: option.keepOpen ?? false,
     };
   });
 };
@@ -292,7 +291,6 @@ export const cardFromPost = (input: {
     subjectVersion: post.subjectVersion ?? null,
     expiresAt,
     snoozedUntil: null,
-    lastTap: null,
     history: { updates: 0, snoozes: 0 },
     createdAt: input.now,
     updatedAt: input.now,
@@ -314,7 +312,6 @@ export const repostOnto = (
         id: existing.id,
         // A snooze is the user's; a new version of the card does not undo it.
         snoozedUntil: existing.snoozedUntil,
-        lastTap: existing.lastTap,
         history: { ...existing.history, updates: existing.history.updates + 1 },
         // A card found by its subject keeps its key, so a repost under either finds it.
         dedupeKey: fresh.dedupeKey ?? existing.dedupeKey,
