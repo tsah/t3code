@@ -19,7 +19,7 @@ The view builds the tree from upstream [thread groups](thread-sidebar.md#thread-
 - A group can hold threads from several machines. Its threads are matched by group across every connected machine, and rows show their host when more than one machine is involved.
 - Fork, subagent and delegated threads still sit under the thread they came from, inside or outside a group. Threads with no group are top-level rows as before.
 - No `launched`, `successor` or `attached` badges: groups mode ignores those links.
-- A heading ranks, pins and folds like a top-level thread: by its most pressing thread. `Enter` on a heading folds or unfolds it. The filter matches group names too.
+- A heading ranks, pins and folds like a top-level thread: by its most pressing thread. `Enter` on a heading opens the lead thread, even when the group is folded. Use `h` to fold and `l` to unfold. The filter matches group names too.
 - `m` picks up a thread; `p` or `Enter` on another thread or a heading adds it to that group. A thread with no group gets a new group named after it, and both join. `-` while moving, or `x` twice, takes the thread out of its group. Both machines need Thread groups on.
 
 ## Links mode

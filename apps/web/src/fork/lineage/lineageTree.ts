@@ -593,8 +593,8 @@ export function lineageKeyAction<T extends LineageThread>(
       return focusAt(index + 1);
     case "Enter":
       if (row === undefined) return NONE;
-      // The settled row and a group's heading are not threads; Enter folds or unfolds them.
-      if (row.type === "settled" || row.node.group !== null)
+      // A group heading already points to its lead thread.
+      if (row.type === "settled")
         return { type: row.expanded ? "collapse" : "expand", key: row.key };
       return { type: "open", key: row.key };
     default:

@@ -869,7 +869,7 @@ function LineageTreeRow(props: {
   );
 }
 
-/** A thread group's heading, over its members; Enter, `l` and `h` open and close it. */
+/** A thread group's heading, Enter opens its lead. `l` and `h` unfold and fold the group. */
 function LineageGroupTreeRow(props: {
   readonly row: LineageThreadRow<LineageThreadShell>;
   readonly group: ThreadGroup;

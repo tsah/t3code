@@ -237,6 +237,7 @@ it("builds on thread groups by default, adds to a group with m, and switches mod
       updatedAt: "2020-01-01T00:00:00.000Z",
     }),
   ];
+  const onOpenThread = vi.fn();
   const onSetGroups = vi.fn(() => Promise.resolve({ ok: true as const }));
   await using screen = await render(
     <Dialog open>
@@ -264,7 +265,7 @@ it("builds on thread groups by default, adds to a group with m, and switches mod
           ])
         }
         initialFocusKey={lineageKey(ENV, id("lead"))}
-        onOpenThread={vi.fn()}
+        onOpenThread={onOpenThread}
         onReparent={vi.fn(() => Promise.resolve({ ok: true as const }))}
         onSetGroups={onSetGroups}
       />
@@ -305,7 +306,9 @@ it("builds on thread groups by default, adds to a group with m, and switches mod
   await selected("Loose thread");
   await userEvent.keyboard("{Home}");
   await selected("Release team");
-  await userEvent.keyboard("j");
+  await userEvent.keyboard("h{Enter}");
+  expect(onOpenThread).toHaveBeenCalledWith({ environmentId: ENV, threadId: "lead" });
+  await userEvent.keyboard("lj");
   await selected("Orchestrator");
   await userEvent.keyboard("x");
   await expect.poll(status).toBe("Press x again to take “Orchestrator” out of its group.");

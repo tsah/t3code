@@ -708,12 +708,9 @@ describe("groups mode", () => {
     expect(lineageCollapsedKeys(built, new Map(), null).has(heading)).toBe(true);
     const current = lineageKey(ENV, ThreadId.make("member"));
     expect(lineageCollapsedKeys(built, new Map(), current).has(heading)).toBe(false);
-    expect(flattenLineageForest(built, new Set([heading]), "tea").map((row) => row.key)).toEqual([
-      heading,
-    ]);
-    // Enter on a heading folds it rather than opening a thread.
-    const rows = flattenLineageForest(built, new Set(), "");
-    expect(lineageKeyAction(rows, heading, "Enter")).toEqual({ type: "collapse", key: heading });
+    const filtered = flattenLineageForest(built, new Set([heading]), "tea");
+    expect(filtered.map((row) => row.key)).toEqual([heading]);
+    expect(lineageKeyAction(filtered, heading, "Enter")).toEqual({ type: "open", key: heading });
   });
 
   describe("lineageGroupChanges", () => {
