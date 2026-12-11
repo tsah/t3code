@@ -197,11 +197,11 @@ interface Peer {
   readonly label: string;
 }
 
-/** The linked environments to ask, skipping expired links. Empty when links are off. */
+/** The linked environments to ask, skipping expired links. Empty when a managed policy turns links off. */
 const peers = Effect.gen(function* () {
   const links = yield* Effect.serviceOption(PeerLinks.PeerLinks);
   if (links._tag === "None") return [] as ReadonlyArray<Peer>;
-  if (!(yield* links.value.enabled)) return [] as ReadonlyArray<Peer>;
+  if (links.value.disabled !== undefined) return [] as ReadonlyArray<Peer>;
   const names = yield* links.value.names.pipe(Effect.orElseSucceed(() => []));
   return names.map((name) => ({ environmentId: name.environmentId, label: name.label }));
 });

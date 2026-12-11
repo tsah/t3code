@@ -5,6 +5,7 @@
  * so no agent can answer a card as the user.
  */
 import {
+  managedCapabilityDenial,
   FORK_INBOX_LINK_ANSWER_ROUTE,
   FORK_INBOX_LINK_ITEMS_ROUTE,
   ForkInboxAnswerAction,
@@ -38,11 +39,8 @@ const admitLink = Effect.gen(function* () {
     return refusal(403, "unavailable", "Only a linked T3 Code server may call this route.");
   }
   const settings = yield* ServerSettings.ServerSettingsService;
-  const enabled = yield* settings.getSettings.pipe(
-    Effect.map((current) => current.linkedEnvironmentsEnabled),
-    Effect.orElseSucceed(() => false),
-  );
-  if (!enabled) return refusal(403, "unavailable", "Linked environments is off here.");
+  const disabled = managedCapabilityDenial(settings.managedPolicy, "linkedEnvironments");
+  if (disabled !== undefined) return refusal(403, "unavailable", disabled);
   return { request, access: client.value.access };
 });
 
