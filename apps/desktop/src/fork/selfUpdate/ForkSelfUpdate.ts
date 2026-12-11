@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Fork-only: spawns the detached build and swap scripts, which outlive Effect scopes.
-// @effect-diagnostics globalDate:off -- Log lines and checkedAt are plain timestamps.
+// oxlint-disable effecttsgo/node-builtin-import -- Fork-only: spawns the detached build and swap scripts, which outlive Effect scopes.
+// oxlint-disable effecttsgo/global-date -- Log lines and checkedAt are plain timestamps.
 // Fork-only: on a locally built fork app, replaces the electron-updater backed DesktopUpdates with
 // one that builds tsah/fork from the source checkout and swaps the app bundle on restart.
 import * as NodeChildProcess from "node:child_process";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Fork-only: reads the repository's own docs.
+// oxlint-disable effecttsgo/node-builtin-import -- Fork-only: reads the repository's own docs.
 // Fork-only: FORK.md is how teammates find the fork's features, so every page it links to must
 // exist, and every fork feature folder must be named there. Runs in the daily upstream sync.
 import * as NodeFS from "node:fs";

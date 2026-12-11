@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Fork-only: short git probes, tested against a temp repo.
+// oxlint-disable effecttsgo/node-builtin-import -- Fork-only: short git probes, tested against a temp repo.
 // Fork-only: reads the source checkout to decide whether the running fork build is behind.
 import * as NodeChildProcess from "node:child_process";
 

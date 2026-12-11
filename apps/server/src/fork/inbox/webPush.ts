@@ -2,7 +2,7 @@
  * Fork-only: Web Push with node:crypto alone — message encryption (RFC 8291, aes128gcm per
  * RFC 8188) and VAPID (RFC 8292) — so the fork adds no package and no lockfile churn.
  */
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- ECDH, HKDF and AES-GCM have no Effect equivalent.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- ECDH, HKDF and AES-GCM have no Effect equivalent.
 import * as NodeCrypto from "node:crypto";
 
 const {

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the test decrypts as a browser would, with node:crypto.
+// oxlint-disable effecttsgo/node-builtin-import -- the test decrypts as a browser would, with node:crypto.
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeCrypto from "node:crypto";
 

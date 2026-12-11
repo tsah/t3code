@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Builds a throwaway git repo for the probe test.
+// oxlint-disable effecttsgo/node-builtin-import -- Builds a throwaway git repo for the probe test.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
