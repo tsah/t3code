@@ -112,6 +112,40 @@ Start with one machine, one project and one task. The Mac app is enough. If you 
 
 Start in the manager when you are unsure who owns a task. Go straight to the orchestrator for work in a known area. Open **⌘K** to find the group and press **Enter** on its heading to open the lead thread. Launched workers continue when you stop the parent. To halt the work, stop the workers too.
 
+### Follow a task from the ledger to the Inbox
+
+The **ledger** is the team's local task record for your workspace. It lives on the project host in a SQLite file (`ledger.db` in your team config). The **[Inbox](./inbox.md)** is where you read reports and make decisions in T3. You can have ten active tasks and an empty Inbox. The manager reads the ledger to give you a summary, so you can work entirely in the app.
+
+Ask your manager “Group open work by orchestrator. Show what needs my decision first, with the recommendation and a link to the relevant thread. Then show what changed since yesterday.”
+
+Imagine you asked the team to speed up an export.
+
+| When                                              | What the owner records in the ledger                                                                                           | What you see in T3                                                                                                 |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| The exports orchestrator starts the investigation | One `active` row with the orchestrator as owner and a link to the worker.                                                      | The worker appears under the orchestrator in **⌘K**.                                                               |
+| The worker finds a trade-off                      | The owner marks the row `waiting-user` and records the question and recommendation. The thread with the evidence posts a card. | **⌘I** shows “May exports be up to 60 seconds old?” with the measured benefit and options.                         |
+| You choose “Keep exports live”                    | The answering thread receives your choice, reports it to the owner and the owner moves the row back to `active`.               | The card closes. The worker investigates a faster query.                                                           |
+| The fix passes review and checks                  | The owner records the PR, risks and `ready-for-merge`.                                                                         | If your approval is needed, a new card asks whether to merge. Your earlier design choice gave no merge permission. |
+| The PR merges                                     | The owner marks the row `done` with the outcome.                                                                               | The result appears in the manager's next summary.                                                                  |
+
+**Closing a card and finishing a task are separate actions.** Agents maintain the ledger and post cards separately. A comment without a choice closes the card and asks for a reply. Dismissing sends no instruction to the owner. Snoozing only hides the card until later. To pause the task itself, tell the owner to put it on hold.
+
+If the ledger says a decision is waiting and you cannot find the card, check **Snoozed** and the linked machine's connection. Ask the manager to reconcile the row with the owner and check the previous card's answer before posting another one.
+
+#### Check the setup
+
+Ask your agent to run these read-only checks on the project host. The owner should be able to trace the same task from the row to its worker and the card. Other cards such as reports can exist independently.
+
+```sh
+ledger threads
+ledger list --needs-user
+ledger list --done-since 24h
+t3 inbox list --open
+ledger-stale-ping --dry-run
+```
+
+For a decision, the owner records the question and recommendation first. The poster uses a stable key such as `ledger-42` for row 42 and sets `answerTo` to the thread that will act. That thread processes the reply and tells the owner what changed. The hourly stale check wakes owners to review neglected rows. It never approves work for you.
+
 ### Install the team tools
 
 The fork supplies threads and the Inbox. The private [team skills](https://github.com/Legacy-AI-Ltd/t3-team-skills) supply the manager instructions, workshop tools and ledger. You need repository access, GitHub SSH access, Python 3.11+, Git, an authenticated GitHub CLI and the fork's `t3` command. On Mac, use **Settings → About → t3 command → Add to PATH** and reopen the terminal if needed.
@@ -168,14 +202,14 @@ Record it in my manager orders. Ask it to track one read-only task
 in the ledger and launch one worker in a new worktree to find the
 export entry point and one relevant test. Have the worker post an
 Inbox info card with the paths and answer my follow-up there.
-Keep the worker active until I acknowledge the result. No edits,
+Keep the worker available until I explicitly finish the trial. No edits,
 pushes, merges or deployments.
 ```
 
-1. Check **⌘K** for the orchestrator and worker. Ask the manager “What is in progress and what needs me?” Its summary should match the ledger.
+1. Check **⌘K** for the orchestrator and worker. Ask the manager “What is in progress and what needs me?” Ask it to show the trial row, owner and worker link. The row should be active even though the worker posted an info card.
 2. Open **⌘I**. On the worker's card, press **c**, type “How do I run that test?” and press **⌘Enter**. The receiving thread opens. To stay in the Inbox and ask for another card instead, use **⇧⌘Enter**. Use Ctrl in place of ⌘ on Linux.
 3. For real decisions the thread with the evidence posts options and a recommendation. Pick a number and press **Enter** to submit. A comment without a choice asks a question. Either closes the card. **Got it**, **Read** and **Dismiss** acknowledge without messaging anyone. Use **z** to snooze for later.
-4. Ask the orchestrator to finish the trial, close the ledger row and settle the worker. Keep the orchestrator and manager for the next task. When ready, follow the [team README](https://github.com/Legacy-AI-Ltd/t3-team-skills#install) to schedule the hourly stale-task check.
+4. Ask the orchestrator to finish the trial, close the ledger row and settle the worker. Ask the manager to confirm the trial appears in the last day’s completed work. Keep the orchestrator and manager for the next task. When ready, follow the [team README](https://github.com/Legacy-AI-Ltd/t3-team-skills#install) to schedule the hourly stale-task check.
 
 ## After setup
 
