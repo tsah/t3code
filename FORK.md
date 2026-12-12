@@ -6,6 +6,10 @@ This is a fork of [T3 Code](https://github.com/pingdotgg/t3code) that adds tools
 - **Set it up:** [Setting up the fork](docs/user/fork-setup.md) has the steps and ready-made prompts for your coding agent, for a Mac and for a Linux server.
 - **Changes:** ask Tsah. The fork's code lives in `apps/{server,web,desktop}/src/fork/`, `packages/contracts/src/fork*.ts`, `apps/server/src/cli/fork*.ts` and small `// Fork-only` hooks in upstream files.
 
+## Coordinate a project
+
+[Start with a manager and run a first task](docs/user/fork-setup.md#set-up-the-public-workflow). The optional [T3 Project Orchestrator](skills/t3-project-orchestrator/SKILL.md) includes manager, orchestrator and worker roles. A local Python ledger tracks decisions and outcomes. Agents bring questions to your T3 Inbox. The workflow runs entirely from this repository.
+
 ## Features
 
 | Feature                                           | What it does                                                                                                          | Keys and settings                                    |

@@ -2,7 +2,7 @@
 
 How a teammate installs Tsah's fork of T3 Code, on a Mac (desktop app) or a Linux server. Everyone runs the same fork: the `tsah/fork` branch of [github.com/tsah/t3code](https://github.com/tsah/t3code). Its owner merges upstream T3 Code into it every day, and the installed app keeps itself up to date from it. To ask for a fork change, ask Tsah. [FORK.md](../../FORK.md) lists what the fork adds.
 
-For the team workflow, install the app first, then [set up your manager and run a first task](#run-your-first-project-with-the-team).
+For the optional project workflow, install the fork first, then [set up your manager and run a first task](#set-up-the-public-workflow). Everything you need for that workflow ships in this repository.
 
 The quickest route is to give your coding agent one of the prompts below. The manual steps after them are the same thing, by hand.
 
@@ -99,87 +99,105 @@ There is no desktop app and no self-update on Linux: the fork's CLI and backgrou
 
 ## Run your first project with the team
 
-Start with one machine, one project and one task. The Mac app is enough. If you also use a Linux server, choose one machine to hold the project, manager and ledger. Install the team tools there. Connect the Mac to that machine in **Settings → Environments**. Keep the ledger in one place.
+Start with one machine, one project and one task. The Mac app is enough. If you also use a Linux server, choose one machine to hold the project, manager and ledger. Use the fork checkout there. Connect the Mac to that machine in **Settings → Environments**. Keep the ledger in one place.
 
 ### Who does what
 
-| Role            | Owns                                                                                                                 | Example                                                                |
-| --------------- | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| You             | Goal, constraints and decisions                                                                                      | “Find why the export is slow. No production changes.”                  |
-| General manager | A pinned thread for priorities across projects and areas. It routes new work and summarizes what needs you.          | Sends the investigation to the exports orchestrator.                   |
-| Orchestrator    | A pinned thread for one area. It breaks work into tasks, tracks each in the ledger and reviews the results.          | Asks one worker to reproduce the delay and another to check the query. |
-| Worker          | One task in its own worktree. It records evidence, reports to the orchestrator and answers questions about its work. | Shows where the time goes and proposes a fix.                          |
+| Role            | Owns                                                                                                        | Example                                                                |
+| --------------- | ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| You             | Goal, constraints and decisions                                                                             | “Find why the export is slow. No production changes.”                  |
+| General manager | A pinned thread for priorities across areas. It routes new work and summarizes what needs you.              | Sends the investigation to the exports orchestrator.                   |
+| Orchestrator    | A pinned thread for one area. It breaks work into tasks, tracks each in the ledger and reviews the results. | Asks one worker to reproduce the delay and another to check the query. |
+| Worker          | One task in its own worktree. It checks the result and reports evidence to its orchestrator.                | Shows where the time goes and proposes a fix.                          |
 
 Start in the manager when you are unsure who owns a task. Go straight to the orchestrator for work in a known area. Open **⌘K** to find the group and press **Enter** on its heading to open the lead thread. Launched workers continue when you stop the parent. To halt the work, stop the workers too.
 
 ### Follow a task from the ledger to the Inbox
 
-The **ledger** is the team's local task record for your workspace. It lives on the project host in a SQLite file (`ledger.db` in your team config). The **[Inbox](./inbox.md)** is where you read reports and make decisions in T3. You can have ten active tasks and an empty Inbox. The manager reads the ledger to give you a summary, so you can work entirely in the app.
+The **ledger** is a local task record for your project. It lives on the project host in a SQLite file at `~/.local/state/t3-project-orchestrator/tasks.sqlite3`. The **[Inbox](./inbox.md)** is where you read reports and make decisions in T3. You can have ten active tasks and an empty Inbox. The manager reads the ledger to give you a summary, so you can work entirely in the app.
 
 Ask your manager “Group open work by orchestrator. Show what needs my decision first, with the recommendation and a link to the relevant thread. Then show what changed since yesterday.”
 
 Imagine you asked the team to speed up an export.
 
-| When                                              | What the owner records in the ledger                                                                                           | What you see in T3                                                                                                 |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| The exports orchestrator starts the investigation | One `active` row with the orchestrator as owner and a link to the worker.                                                      | The worker appears under the orchestrator in **⌘K**.                                                               |
-| The worker finds a trade-off                      | The owner marks the row `waiting-user` and records the question and recommendation. The thread with the evidence posts a card. | **⌘I** shows “May exports be up to 60 seconds old?” with the measured benefit and options.                         |
-| You choose “Keep exports live”                    | The answering thread receives your choice, reports it to the owner and the owner moves the row back to `active`.               | The card closes. The worker investigates a faster query.                                                           |
-| The fix passes review and checks                  | The owner records the PR, risks and `ready-for-merge`.                                                                         | If your approval is needed, a new card asks whether to merge. Your earlier design choice gave no merge permission. |
-| The PR merges                                     | The owner marks the row `done` with the outcome.                                                                               | The result appears in the manager's next summary.                                                                  |
+| When                                              | What the owner records in the ledger                                                                          | What you see in T3                                                                                                 |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| The exports orchestrator starts the investigation | One `active` row with the orchestrator as owner and a link to the worker.                                     | The worker appears under the orchestrator in **⌘K**.                                                               |
+| The worker finds a trade-off                      | The owner marks the row `waiting` and records the question and recommendation. The orchestrator posts a card. | **⌘I** shows “May exports be up to 60 seconds old?” with the measured benefit and a recommendation.                |
+| You reply “Keep exports live”                     | The orchestrator records the answer and moves the row back to `active`.                                       | The card closes. The worker investigates a faster query.                                                           |
+| The fix passes review and checks                  | The owner records the PR and risks, then uses `waiting` if approval is needed.                                | If your approval is needed, a new card asks whether to merge. Your earlier design choice gave no merge permission. |
+| The PR merges                                     | The owner marks the row `done` with the outcome.                                                              | The result appears in the manager's next summary.                                                                  |
 
 **Closing a card and finishing a task are separate actions.** Agents maintain the ledger and post cards separately. A comment without a choice closes the card and asks for a reply. Dismissing sends no instruction to the owner. Snoozing only hides the card until later. To pause the task itself, tell the owner to put it on hold.
 
 If the ledger says a decision is waiting and you cannot find the card, check **Snoozed** and the linked machine's connection. Ask the manager to reconcile the row with the owner and check the previous card's answer before posting another one.
 
-#### Check the setup
+### Set up the public workflow
 
-Ask your agent to run these read-only checks on the project host. The owner should be able to trace the same task from the row to its worker and the card. Other cards such as reports can exist independently.
+The fork includes the [orchestration skill](../../skills/t3-project-orchestrator/SKILL.md), [three roles](../../skills/t3-project-orchestrator/references/roles.md) and a [local ledger](../../skills/t3-project-orchestrator/references/ledger.md). You need the fork, a working provider, a Git project, and Python 3.10 or later on the project host. No private repository, access token for a task tracker or extra Python package is required.
 
-```sh
-ledger threads
-ledger list --needs-user
-ledger list --done-since 24h
-t3 inbox list --open
-ledger-stale-ping --dry-run
-```
-
-For a decision, the owner records the question and recommendation first. The poster uses a stable key such as `ledger-42` for row 42 and sets `answerTo` to the thread that will act. That thread processes the reply and tells the owner what changed. The hourly stale check wakes owners to review neglected rows. It never approves work for you.
-
-### Install the team tools
-
-The fork supplies threads and the Inbox. The private [team skills](https://github.com/Legacy-AI-Ltd/t3-team-skills) supply the manager instructions, workshop tools and ledger. You need repository access, GitHub SSH access, Python 3.11+, Git, an authenticated GitHub CLI and the fork's `t3` command. On Mac, use **Settings → About → t3 command → Add to PATH** and reopen the terminal if needed.
-
-1. Open your product repository as a T3 project. Sign in to at least one provider and send a short message. Use a dedicated parent directory for the product clone because the installer places shared instructions above it.
-2. On the machine running that project, run the following. Keep `~/.local/bin` on your shell PATH.
+1. Open your project in T3 and send a short message to check your provider. Use the same host and OS account for the manager, orchestrators and workers. For a remote project, run the steps below on its server.
+2. Check the skill in the fork checkout. The tests create their own temporary database and never contact your project or Inbox.
 
    ```sh
-   git clone git@github.com:Legacy-AI-Ltd/t3-team-skills.git ~/dev/t3-team-skills
-   cd ~/dev/t3-team-skills
-   mkdir -p ~/.config/t3-team-skills
-   cp -n config.example.toml ~/.config/t3-team-skills/config.toml
-   gh auth status
-   t3 inbox list
+   cd ~/dev/t3code-fork
+   git pull --ff-only
+   python3 --version
+   python3 skills/t3-project-orchestrator/scripts/test_ledger.py
    ```
 
-3. Edit `~/.config/t3-team-skills/config.toml`. Replace the examples with your GitHub login, timezone, repository, default branch, ticket prefix, project name, product clone path, worktrees directory and available provider IDs. Ask an agent in that project to read the environment ID with `t3_environment_links` and confirm the project with `t3_project_list`. Set `t3.environment_id` to the project host. Leave `t3.manager_thread` empty until the manager exists. Keep secrets out of the file.
-4. Ensure your harness's skills directory exists (`~/.agents/skills` for Codex or `~/.claude/skills` for Claude). Review existing links first. The installer replaces matching symlinks and skips regular files. From the team skills clone run `t3-workshops/install`, then `ledger threads` and `t3-fleet`. An empty ledger is normal. Start a fresh T3 thread so it sees the skills.
-5. Read the [manager instructions](https://github.com/Legacy-AI-Ltd/t3-team-skills/blob/main/personas/general-manager/AGENTS.md). Put your boundaries in `~/.config/t3-team-skills/manager-orders.md`, including which repositories the manager may change and when it may merge. The [persona setup](https://github.com/Legacy-AI-Ltd/t3-team-skills/blob/main/personas/README.md) uses full access and scheduled routines. Review those permissions and schedules before enabling them.
-
-Paste this in the product project after reviewing the setup.
+3. Open a fresh thread in your **product project**, name it “Project manager” and pin it. Paste the prompt below. Referencing the file directly keeps the skill scoped to the threads you choose. It installs no global commands, edits no project files and leaves other orchestration skills alone. The prompt assumes the checkout path above.
 
 ```text
-Use ~/dev/t3-team-skills/personas/README.md and my local team config.
-Start and pin my general manager, or reuse it if it already exists.
-Save its ID in t3.manager_thread. Configure the Inbox fallback below
-on each machine that owns cards. Show me the proposed routine schedule
-before enabling it. Check the manager can read the ledger and tell me
-where to send my first task. Do not push, merge or deploy anything.
+Use ~/dev/t3code-fork/skills/t3-project-orchestrator/SKILL.md.
+Act as this project's manager. Read the manager role and ledger guide.
+Identify this T3 project and your thread. Check that you can read the
+ledger for this project and have T3 thread and Inbox tools available.
+Tell me what you found. Wait for my first task. Do not start workers,
+schedule routines, change access or publish anything during setup.
 ```
+
+If the agent cannot read the skill outside its workspace, copy the entire `skills/t3-project-orchestrator` directory to a location it can read and use that absolute path in every brief. Keep a copied skill updated when you update the fork. The Mac app builds new versions independently of your local checkout, so use `git pull --ff-only` in the fork clone to refresh the skill files.
+
+### Try the whole flow
+
+Send this to the manager. Choose an area that exists in your project.
+
+```text
+Run a read-only trial using t3-project-orchestrator. Launch and pin
+one area orchestrator and have it launch one worker. Pass each the
+skill path and project ID. The orchestrator owns the trial ledger row.
+Have the worker locate one entry point and a related test or example,
+then report the paths to its owner. No product edits or external actions.
+Have the owner record a waiting decision asking which path to explain
+first and post the ledger's generated question to my T3 Inbox.
+When I answer, explain the selected path, mark the task done with
+evidence and report back. Keep the manager and orchestrator available.
+```
+
+1. Open **⌘K** and find the worker under its orchestrator. Ask the manager “What needs me?” Expect a waiting task with the same question as the Inbox card.
+2. Open **⌘I**, press **c**, type “Explain the test first” and press **⌘Enter**. The orchestrator should receive the answer and explain the test in its thread. **⇧⌘Enter** requests a new card instead. On Linux use Ctrl in place of ⌘.
+3. Ask the manager to show the completed task and its history. Expect the worker link, question, answer and outcome. If the task is still waiting, check the owning thread before retrying. An Inbox answer delivers a message. The owner must record the result.
+
+For ordinary work, send the goal and constraints to the manager. Name an existing area to reuse its orchestrator. Specify whether the agents may start new workers, edit files or take external actions. Nothing in this setup grants merge or deployment permission.
+
+### Check the ledger
+
+You can ask the manager for these views in T3. For manual checks, run the commands below on the project host using the actual project ID from the manager.
+
+```sh
+helper="$HOME/dev/t3code-fork/skills/t3-project-orchestrator/scripts/ledger.py"
+project="YOUR_T3_PROJECT_ID"
+python3 "$helper" --project "$project" list --state waiting
+python3 "$helper" --project "$project" list --all
+t3 inbox list --open
+```
+
+The Inbox command lists cards on that machine across projects. The app also shows linked machines. If the ledger is empty, check the project ID, account and host. If a card is missing, ask the owner to check the posting result and whether the card was already answered, dismissed or snoozed.
 
 ### Route comments to your manager
 
-On each server that owns cards, including the Mac's local server, add an entry to `~/.config/t3code-fork/inbox-comments.json`. Create the directory if needed. Replace all three placeholders with your own IDs. The key is the environment that stores the card. The destination comes from `t3.environment_id` and `t3.manager_thread` in your team config. For a single machine the two environment IDs match.
+This step is optional. The generated questions already route replies to their owner. To send comments on cards without any relevant thread to your manager, add an entry to `~/.config/t3code-fork/inbox-comments.json`. Create the directory if needed. Replace all three placeholders with your own IDs. The key is the environment that stores the card. Ask the manager for its environment ID and thread ID. Preserve existing entries. This setting applies to every project on that environment, so choose one manager or skip it on shared hosts. For a single machine the two environment IDs match.
 
 ```json
 {
@@ -191,25 +209,6 @@ On each server that owns cards, including the Mac's local server, add an entry t
 ```
 
 The server reads this file when you comment, including on old cards. A remote manager needs a writable link from the local server. A linked server cannot relay a comment to a third machine. Put the manager on the server that owns your remote cards. If no destination is available, the card stays open. Check the IDs, link and manager status, then retry.
-
-### Try the whole flow
-
-Send this to your manager, replacing “exports” with an area of your project.
-
-```text
-Create or reuse a pinned exports orchestrator using t3-workshops.
-Record it in my manager orders. Ask it to track one read-only task
-in the ledger and launch one worker in a new worktree to find the
-export entry point and one relevant test. Have the worker post an
-Inbox info card with the paths and answer my follow-up there.
-Keep the worker available until I explicitly finish the trial. No edits,
-pushes, merges or deployments.
-```
-
-1. Check **⌘K** for the orchestrator and worker. Ask the manager “What is in progress and what needs me?” Ask it to show the trial row, owner and worker link. The row should be active even though the worker posted an info card.
-2. Open **⌘I**. On the worker's card, press **c**, type “How do I run that test?” and press **⌘Enter**. The receiving thread opens. To stay in the Inbox and ask for another card instead, use **⇧⌘Enter**. Use Ctrl in place of ⌘ on Linux.
-3. For real decisions the thread with the evidence posts options and a recommendation. Pick a number and press **Enter** to submit. A comment without a choice asks a question. Either closes the card. **Got it**, **Read** and **Dismiss** acknowledge without messaging anyone. Use **z** to snooze for later.
-4. Ask the orchestrator to finish the trial, close the ledger row and settle the worker. Ask the manager to confirm the trial appears in the last day’s completed work. Keep the orchestrator and manager for the next task. When ready, follow the [team README](https://github.com/Legacy-AI-Ltd/t3-team-skills#install) to schedule the hourly stale-task check.
 
 ## After setup
 

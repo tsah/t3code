@@ -1,0 +1,4 @@
+interface:
+  display_name: "T3 Project Orchestrator"
+  short_description: "Run a project with T3 threads, a ledger and Inbox"
+  default_prompt: "Use $t3-project-orchestrator to coordinate a project and report decisions in my T3 Inbox."
