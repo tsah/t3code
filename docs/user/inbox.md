@@ -3,14 +3,14 @@
 One page that lists everything agents and scripts are waiting on you for: decisions, questions, sign-ins and notes. Open it with `mod+i` (`inbox.open`; press it again to go back), the **Inbox** button in the sidebar, or `/inbox`.
 
 - Each machine keeps its own cards. The machine serving the page also shows the cards of every linked machine running the fork.
-- Answering a card sends `[T3 Inbox] <title>: <option>` (plus your comment) to the card's thread as **your** message, not an agent's. When that thread did not post the card itself (a manager posted it for a worker), the message also carries what the card said: area, task, risk, its text, options and links.
+- Answering a card sends `[T3 Inbox] <title>: <option>` (plus your comment) to the card's thread as **your** message, not an agent's. For non-login cards, when that thread did not post the card itself (a manager posted it for a worker), the message also carries what the card said: area, task, risk, its text, options and links.
 - Settling, archiving or deleting a thread dismisses its open cards: cards it posted, cards whose answer goes to it, and cards that name it with `--about-thread`. Nothing is sent to the thread. Only threads on the card's own machine count; a thread from another machine never dismisses a card.
 - Open cards are listed by category: report, login, merge, alert, design call, decision, info. Within one, cards that hold up more come first, then the oldest.
 - Questions an agent asked inside a thread (AskUserQuestion) show as read-only rows under "Questions waiting in threads".
 
 ## Where the reply comes
 
-A comment asks the agent something, so you choose where it answers. **Reply in the thread** (`Enter`, or `⌘/Ctrl+Enter` in the comment box) opens the thread and tells the agent you will read its answer there and it should post no new card. **Reply on a card** (`Shift+Enter`) keeps you in the Inbox and tells the agent you are not following the thread: it should do what the comment asks, then post the result on a new card with the same `dedupeKey`. The message says which, and the card's `resolution.replyIn` records it (`thread`, `card`, or null for an answer without a comment), as `t3 inbox get --json` and `t3 inbox list --json` show. A card with no answer thread always replies on a card.
+A comment asks the agent something, so you choose where it answers. **Reply in the thread** (`Enter`, or `⌘/Ctrl+Enter` in the comment box) opens the thread and tells the agent you will read its answer there and it should post no new card. **Reply on a card** (`Shift+Enter`) keeps you in the Inbox and tells the agent you are not following the thread: it should do what the comment asks, then post the result on a new card with the same `dedupeKey`. The message says which, and the card's `resolution.replyIn` records it (`thread`, `card`, or null for an answer without a comment), as `t3 inbox get --json` and `t3 inbox list --json` show. Every open card accepts a comment without a choice, including reports, sign-ins and info cards. Press `c` to write one. Comments go to the first active thread among the answer thread, the source and the threads the card is about. If none is available, they go to Slop Master on Puffin. The app opens the actual recipient when you choose a thread reply. A failed send leaves your draft and card open. Got it, Read and Dismiss send nothing.
 
 ## Report cards
 
@@ -127,7 +127,7 @@ Every command takes `--base-dir` like other `t3` commands and talks to the runni
 - `--option id:label[:primary|danger][:comment]`, repeat up to 9. `comment` means the user must say why. Every submitted choice closes the card. To request sign-in after a user chooses Start, post a separate login card.
 - `--recommend <option id>`, `--link label=url` (repeatable).
 - `--login-url`, `--login-code` for a login card (the url is required).
-- `--answer-to <thread id>`: the thread that receives the answer. Default `$T3CODE_THREAD_ID`, which agent shells have set. `--answer-to none` only records the answer.
+- `--answer-to <thread id>`: the thread that receives the answer. Default `$T3CODE_THREAD_ID`, which agent shells have set. `--answer-to none` records a choice without sending it. Comments still follow the routing above.
 - `--dedupe-key <key>`: an open card with the same key is updated instead of a new one posted (same id back).
 - `--supersedes <card id>`: closes that card as superseded.
 - `--holds-up <thing>` (repeatable): what waits on this card. Cards holding up more sort first.

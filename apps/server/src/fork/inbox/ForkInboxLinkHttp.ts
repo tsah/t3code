@@ -8,6 +8,7 @@ import {
   managedCapabilityDenial,
   FORK_INBOX_LINK_ANSWER_ROUTE,
   FORK_INBOX_LINK_ITEMS_ROUTE,
+  FORK_INBOX_LINK_COMMENT_ROUTE,
   ForkInboxAnswerAction,
   ForkInboxDismissReason,
   ForkInboxReplyIn,
@@ -72,28 +73,35 @@ const decodeAnswer = Schema.decodeUnknownOption(
   }),
 );
 
-const answerRoute = HttpRouter.add(
-  "POST",
-  FORK_INBOX_LINK_ANSWER_ROUTE,
-  Effect.gen(function* () {
-    const admitted = yield* admitLink;
-    if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
-    // A read-only link may list cards but not answer them.
-    if (admitted.access === "read-only") {
-      return refusal(403, "unavailable", "This link is read-only here.");
-    }
-    const body = yield* admitted.request.json.pipe(Effect.option);
-    const input = body._tag === "Some" ? decodeAnswer(body.value) : null;
-    if (input === null || input._tag === "None") {
-      return refusal(400, "invalid", "The answer is not valid.");
-    }
-    const answered = yield* answerLocal(input.value).pipe(Effect.result);
-    if (answered._tag === "Failure") {
-      const error = answered.failure;
-      return refusal(error.reason === "not_found" ? 404 : 409, error.reason, error.message);
-    }
-    return HttpServerResponse.jsonUnsafe({ item: answered.success }, { headers: NO_STORE });
-  }),
-);
+const answerRoute = (
+  route: typeof FORK_INBOX_LINK_COMMENT_ROUTE | typeof FORK_INBOX_LINK_ANSWER_ROUTE,
+) =>
+  HttpRouter.add(
+    "POST",
+    route,
+    Effect.gen(function* () {
+      const admitted = yield* admitLink;
+      if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
+      // A read-only link may list cards but not answer them.
+      if (admitted.access === "read-only") {
+        return refusal(403, "unavailable", "This link is read-only here.");
+      }
+      const body = yield* admitted.request.json.pipe(Effect.option);
+      const input = body._tag === "Some" ? decodeAnswer(body.value) : null;
+      if (input === null || input._tag === "None") {
+        return refusal(400, "invalid", "The answer is not valid.");
+      }
+      const answered = yield* answerLocal(input.value, true).pipe(Effect.result);
+      if (answered._tag === "Failure") {
+        const error = answered.failure;
+        return refusal(error.reason === "not_found" ? 404 : 409, error.reason, error.message);
+      }
+      return HttpServerResponse.jsonUnsafe({ item: answered.success }, { headers: NO_STORE });
+    }),
+  );
 
-export const layer = Layer.mergeAll(itemsRoute, answerRoute);
+export const layer = Layer.mergeAll(
+  itemsRoute,
+  answerRoute(FORK_INBOX_LINK_ANSWER_ROUTE),
+  answerRoute(FORK_INBOX_LINK_COMMENT_ROUTE),
+);

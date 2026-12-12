@@ -8,7 +8,7 @@ import { EnvironmentId, IsoDateTime, ThreadId, TrimmedNonEmptyString } from "./b
 /**
  * Fork-only: Inbox cards that need the user, posted by agents (`t3_inbox_*`) and scripts
  * (`t3 inbox`). `decision`/`question` take an option or comment, `login` carries a sign-in link
- * and code, `info` is only read. Only `decision` and `login` cards send a push.
+ * and code. Every open card accepts comments. Push behavior depends on category.
  */
 export const ForkInboxKind = Schema.Literals(["decision", "question", "login", "info"]);
 export type ForkInboxKind = typeof ForkInboxKind.Type;
@@ -149,7 +149,8 @@ export const ForkInboxResolution = Schema.Struct({
   /** `user`: from the Inbox. `poster`: the agent or script that posted it. `server`: expiry. */
   by: Schema.Literals(["user", "poster", "server"]),
   resolvedAt: IsoDateTime,
-  /** Whether the answer went to `answerToThreadId` as the user's message. */
+  /** Actual comment destination, including when a card predates comment support. */
+  deliveredTo: Schema.optional(Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId })),
   delivery: Schema.Literals(["sent", "none"]),
   replyIn: Schema.NullOr(ForkInboxReplyIn).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   /** Null on cards closed before it was recorded; see `forkInboxClosedByOf`. */
@@ -364,6 +365,8 @@ export type ForkInboxPushSubscription = typeof ForkInboxPushSubscription.Type;
 
 /** How an environment serves its own cards to the environment linked to it. */
 export const FORK_INBOX_LINK_ITEMS_ROUTE = "/api/fork/inbox/link/items";
+// Separate route so an older peer cannot silently close a threadless card without delivery.
+export const FORK_INBOX_LINK_COMMENT_ROUTE = "/api/fork/inbox/link/comment";
 export const FORK_INBOX_LINK_ANSWER_ROUTE = "/api/fork/inbox/link/answer";
 
 export const FORK_INBOX_LIST_METHOD = "fork.inbox.list";

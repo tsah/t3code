@@ -74,7 +74,7 @@ const InboxPostTool = Tool.make("t3_inbox_post", {
     login: Schema.optional(ForkInboxLogin),
     answerTo: Schema.optional(Schema.NullOr(ThreadId)).annotate({
       description:
-        "The thread on this environment that does the work and gets the answer; null records it only.",
+        "Local answer thread. Null records choices only. Comments still reach a relevant thread.",
     }),
     dedupeKey: Schema.optional(TrimmedNonEmptyString),
     supersedes: Schema.optional(TrimmedNonEmptyString).annotate({

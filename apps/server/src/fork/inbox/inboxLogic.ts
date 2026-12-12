@@ -447,6 +447,16 @@ const cardContext = (item: ForkInboxItem): ReadonlyArray<string> => {
   return lines;
 };
 
+/** Remove login material even if it was repeated in the title or pasted into a comment. */
+export function safeComment(item: ForkInboxItem, raw: string | undefined): string | null {
+  let text = raw?.trim();
+  if (!text) return null;
+  for (const value of [item.login?.url, item.login?.code]) {
+    if (value) text = text.replaceAll(value, "[redacted]");
+  }
+  return text;
+}
+
 /**
  * The user's answer as the message the answering thread receives. The first line is what
  * agents and the automerge skill match: `[T3 Inbox] <title>: <option label>`. A thread that did
@@ -454,6 +464,7 @@ const cardContext = (item: ForkInboxItem): ReadonlyArray<string> => {
  */
 export const answerMessageText = (input: {
   readonly item: ForkInboxItem;
+  readonly recipient?: ThreadId;
   readonly action: "answer" | "skip";
   readonly option: ForkInboxOption | null;
   readonly comment: string | null;
@@ -473,15 +484,20 @@ export const answerMessageText = (input: {
       lines.push(
         "",
         "The user is not following this thread. Do what the comment asks (rework, dig, fix), then post the result on a new card (same dedupeKey).",
+        `Use subjectVersion reply-${input.item.id} so the acknowledgment does not suppress your reply.`,
       );
     }
   }
-  if (input.item.answerToThreadId !== input.item.sourceThreadId) {
+  if (
+    input.item.login === null &&
+    input.item.kind !== "login" &&
+    (input.recipient ?? input.item.answerToThreadId) !== input.item.sourceThreadId
+  ) {
     lines.push("", ...cardContext(input.item));
   }
   const option = input.option === null ? "" : ` · option: ${input.option.id}`;
   lines.push("", `(Inbox card ${input.item.id}${option})`);
-  return lines.join("\n");
+  return safeComment(input.item, lines.join("\n")) ?? "";
 };
 
 const minutesOf = (hhmm: string): number | null => {

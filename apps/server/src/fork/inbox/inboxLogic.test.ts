@@ -346,6 +346,7 @@ describe("answerMessageText with a reply place", () => {
     expect(text("card")).toContain(
       "The user is not following this thread. Do what the comment asks (rework, dig, fix), then post the result on a new card (same dedupeKey).",
     );
+    expect(text("card")).toContain("subjectVersion reply-ibx_1");
     expect(text(null)).toBe("[T3 Inbox] Merge PR 42?: comment\n\nWhy?\n\n(Inbox card ibx_1)");
   });
 });

@@ -1,0 +1,40 @@
+import { EnvironmentId, type ForkInboxEntry, type ForkInboxItem } from "@t3tools/contracts";
+export const item = (id: string, overrides: Partial<ForkInboxItem> = {}): ForkInboxItem => ({
+  id,
+  kind: "decision",
+  category: null,
+  status: "open",
+  title: id,
+  area: null,
+  task: null,
+  risk: null,
+  body: "",
+  options: [
+    { id: "merge", label: "Merge", style: "primary", requiresComment: false },
+    { id: "reject", label: "Reject", style: "danger", requiresComment: true },
+  ],
+  recommendation: null,
+  links: [],
+  login: null,
+  sourceThreadId: null,
+  answerToThreadId: null,
+  dedupeKey: null,
+  supersedes: null,
+  holdsUp: [],
+  aboutThreadIds: [],
+  subjects: [],
+  subjectVersion: null,
+  expiresAt: null,
+  snoozedUntil: null,
+  history: { updates: 0, snoozes: 0 },
+  createdAt: "2026-12-08T10:00:00.000Z",
+  updatedAt: "2026-12-08T10:00:00.000Z",
+  resolution: null,
+  ...overrides,
+});
+
+export const entry = (id: string, overrides: Partial<ForkInboxItem> = {}): ForkInboxEntry => ({
+  environmentId: EnvironmentId.make("env"),
+  environmentLabel: "albatross",
+  item: item(id, overrides),
+});

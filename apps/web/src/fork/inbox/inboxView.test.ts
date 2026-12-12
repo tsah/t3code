@@ -1,9 +1,4 @@
-import {
-  EnvironmentId,
-  type ForkInboxEntry,
-  type ForkInboxItem,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -14,6 +9,7 @@ import {
   canAnnotate,
   entryKey,
   inboxTitle,
+  inboxThread,
   isSnoozed,
   snoozeUntil,
   focusedEntry,
@@ -24,46 +20,7 @@ import {
   waitingCount,
 } from "./inboxView";
 
-const item = (id: string, overrides: Partial<ForkInboxItem> = {}): ForkInboxItem => ({
-  id,
-  kind: "decision",
-  category: null,
-  status: "open",
-  title: id,
-  area: null,
-  task: null,
-  risk: null,
-  body: "",
-  options: [
-    { id: "merge", label: "Merge", style: "primary", requiresComment: false },
-    { id: "reject", label: "Reject", style: "danger", requiresComment: true },
-  ],
-  recommendation: null,
-  links: [],
-  login: null,
-  sourceThreadId: null,
-  answerToThreadId: null,
-  dedupeKey: null,
-  supersedes: null,
-  holdsUp: [],
-  aboutThreadIds: [],
-  subjects: [],
-  subjectVersion: null,
-  expiresAt: null,
-  snoozedUntil: null,
-  history: { updates: 0, snoozes: 0 },
-  createdAt: "2026-12-08T10:00:00.000Z",
-  updatedAt: "2026-12-08T10:00:00.000Z",
-  resolution: null,
-  ...overrides,
-});
-
-const entry = (id: string, overrides: Partial<ForkInboxItem> = {}): ForkInboxEntry => ({
-  environmentId: EnvironmentId.make("env"),
-  environmentLabel: "albatross",
-  item: item(id, overrides),
-});
-
+import { item, entry } from "../../../test/inboxFixtures";
 describe("focus", () => {
   const entries = [
     entry("a", { status: "answered" }),
@@ -119,6 +76,40 @@ describe("answers", () => {
     expect(answerBlocker(card, reject ?? null, "  ")).toBe("comment");
     expect(answerBlocker(card, reject ?? null, "red tests")).toBeNull();
     expect(answerBlocker({ ...card, status: "answered" }, merge ?? null, "")).toBe("closed");
+  });
+
+  it("accepts standalone comments on every open kind and follows the actual reply destination", () => {
+    for (const kind of ["info", "login", "question", "decision"] as const) {
+      const current = entry("a", { kind, options: [] });
+      expect(answerBlocker(current.item, null, "Explain")).toBeNull();
+      expect(answerBlocker(current.item, null, "  ")).toBe("pick");
+      expect(inboxThread(current)).toBeNull();
+    }
+    const deliveredTo = {
+      environmentId: EnvironmentId.make("puffin"),
+      threadId: ThreadId.make("fallback"),
+    };
+    expect(
+      inboxThread(
+        entry("a", {
+          status: "answered",
+          sourceThreadId: ThreadId.make("old"),
+          resolution: {
+            deliveredTo,
+            optionId: null,
+            optionLabel: null,
+            by: "user",
+            comment: "Explain",
+            resolvedAt: "2026-12-11T00:00:00Z",
+            delivery: "sent",
+            replyIn: "thread",
+            closedBy: "user",
+            dismissReason: null,
+            dismissNote: null,
+          },
+        }),
+      ),
+    ).toEqual(deliveredTo);
   });
 
   it("takes answers only on open decisions and questions", () => {

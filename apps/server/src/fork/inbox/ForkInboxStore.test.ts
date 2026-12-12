@@ -1,16 +1,25 @@
 import { expect, it } from "@effect/vitest";
-import { ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
+import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
+import { PeerMcpClient } from "../../peer/PeerMcpClient.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import { answerLocal, closeCardsOfDoneThreads } from "./ForkInbox.ts";
 import { ForkInboxStore, layer as storeLayer } from "./ForkInboxStore.ts";
 
 const worker = ThreadId.make("thread:worker");
-const freshStore = () => storeLayer.pipe(Layer.provide(Layer.fresh(SqlitePersistence.layerMemory)));
+const freshStore = (environmentId = "local") =>
+  Layer.merge(
+    storeLayer.pipe(Layer.provide(Layer.fresh(SqlitePersistence.layerMemory))),
+    Layer.succeed(ServerEnvironment, {
+      getEnvironmentId: Effect.succeed(EnvironmentId.make(environmentId)),
+      getDescriptor: Effect.die("unexpected descriptor request"),
+    }),
+  );
 
 const decision = {
   kind: "decision" as const,
@@ -131,12 +140,23 @@ it.effect("push settings, subscriptions and the VAPID key persist", () =>
 );
 
 /** A thread service that records sends and can be told to fail them. */
-const threadsLayer = (sends: Array<Record<string, unknown>>, failSend: { value: boolean }) =>
+const threadsLayer = (
+  sends: Array<Record<string, unknown>>,
+  failSend: { value: boolean },
+  live = [worker],
+) =>
   Layer.succeed(ThreadManagementService.ThreadManagementService, {
     getThreadShell: (threadId: ThreadId) =>
       Effect.succeed(
-        threadId === worker
-          ? { id: worker, projectId: ProjectId.make("project:1"), deletedAt: null }
+        live.includes(threadId)
+          ? {
+              id: threadId,
+              projectId: ProjectId.make("project:1"),
+              deletedAt: null,
+              archivedAt: null,
+              settledOverride: null,
+              lineage: { relationshipToParent: null },
+            }
           : null,
       ),
     sendToThread: (input: Record<string, unknown>) =>
@@ -500,3 +520,113 @@ it.effect("a card its poster closed blocks nothing", () =>
     expect(second.status).toBe("open");
   }).pipe(Effect.provide(freshStore())),
 );
+
+const puffin = "6c2a3803-2c01-477e-8242-b64aae77043b";
+const manager = ThreadId.make(
+  "mcp:launch:66faa4242c6d41abf18e6e4bf8f957122d0860b442728a2334eb8308a6d3f5f6",
+);
+
+it.effect("linked comments prefer the answer, then source, then about, then Puffin", () => {
+  const sends: Array<Record<string, unknown>> = [];
+  const source = ThreadId.make("source");
+  const about = ThreadId.make("about");
+  const gone = ThreadId.make("gone");
+  return Effect.gen(function* () {
+    const store = yield* ForkInboxStore;
+    for (const [answerToThreadId, sourceThreadId, aboutThreads, expected] of [
+      [worker, source, [], worker],
+      [gone, source, [], source],
+      [null, gone, [about], about],
+      [null, null, [], manager],
+    ] as const) {
+      const card = yield* store.post({
+        post: { kind: "info", title: String(expected), aboutThreads },
+        answerToThreadId,
+        sourceThreadId,
+      });
+      const result = yield* answerLocal(
+        { id: card.id, action: "answer", comment: "What changed?" },
+        true,
+      );
+      expect(result.resolution).toMatchObject({
+        delivery: "sent",
+        replyIn: "thread",
+        deliveredTo: { environmentId: puffin, threadId: expected },
+      });
+      expect(sends.at(-1)).toMatchObject({
+        threadId: expected,
+        text: expect.stringContaining("What changed?"),
+      });
+    }
+    expect(sends).toHaveLength(4);
+  }).pipe(
+    Effect.provide(
+      Layer.merge(
+        freshStore(puffin),
+        threadsLayer(sends, { value: false }, [worker, source, about, manager]),
+      ),
+    ),
+  );
+});
+
+it.effect("a threadless login retries through Puffin without forwarding sign-in details", () => {
+  const calls: Array<Record<string, unknown>> = [];
+  const peer = Layer.succeed(PeerMcpClient, {
+    call: (input: Record<string, unknown>) => {
+      calls.push(input);
+      return calls.length === 1 ? Effect.fail("offline") : Effect.succeed({});
+    },
+  } as unknown as PeerMcpClient["Service"]);
+  return Effect.gen(function* () {
+    const store = yield* ForkInboxStore;
+    const card = yield* store.post({
+      post: {
+        kind: "login",
+        title: "Sign in ABCD-EFGH",
+        body: "private instructions",
+        login: { url: "https://device.example/", code: "ABCD-EFGH" },
+        expiresAt: "1970-01-01T00:10:00.000Z",
+      },
+      sourceThreadId: null,
+      answerToThreadId: null,
+    });
+    const input = {
+      id: card.id,
+      action: "answer",
+      comment: "Help ABCD-EFGH https://device.example/",
+      replyIn: "card",
+    } as const;
+    yield* answerLocal(input, true).pipe(Effect.flip);
+    expect(calls).toHaveLength(0);
+    yield* answerLocal(input).pipe(Effect.flip);
+    expect((yield* store.get(card.id))?.status).toBe("open");
+    const result = yield* answerLocal(input);
+    expect(result.resolution).toMatchObject({
+      comment: "Help [redacted] [redacted]",
+      replyIn: "card",
+      deliveredTo: { environmentId: puffin, threadId: manager },
+    });
+    expect(calls).toHaveLength(2);
+    for (const call of calls) {
+      expect(call).toMatchObject({
+        environmentId: puffin,
+        tool: "t3_thread_send",
+        arguments: {
+          threadId: manager,
+          clientRequestId: "fork-inbox:" + card.id,
+          message: expect.stringContaining("Help"),
+        },
+      });
+      expect(JSON.stringify(call.arguments)).not.toMatch(
+        /ABCD|device.example|private instructions/,
+      );
+    }
+    const report = yield* store.post({
+      post: { kind: "info", category: "report", title: "Report" },
+      sourceThreadId: null,
+      answerToThreadId: null,
+    });
+    yield* answerLocal({ id: report.id, action: "dismiss", comment: "draft" });
+    expect(calls).toHaveLength(2);
+  }).pipe(Effect.provide(Layer.mergeAll(freshStore(), threadsLayer([], { value: false }), peer)));
+});

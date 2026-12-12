@@ -5,7 +5,10 @@
  */
 import {
   CommandId,
-  type EnvironmentId,
+  EnvironmentId,
+  ThreadId,
+  OrchestratorMcpThreadSendResult,
+  FORK_INBOX_LINK_COMMENT_ROUTE,
   FORK_INBOX_LINK_ANSWER_ROUTE,
   FORK_INBOX_LINK_ITEMS_ROUTE,
   type ForkInboxAnswerAction,
@@ -26,10 +29,12 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
+import * as PeerMcpClient from "../../peer/PeerMcpClient.ts";
 import * as PeerLinks from "../../peer/PeerLinks.ts";
 import { ForkInboxStore } from "./ForkInboxStore.ts";
 import {
   answerMessageText,
+  safeComment,
   cardThreads,
   compareEntries,
   isoAt,
@@ -71,12 +76,55 @@ export interface AnswerInput {
   readonly dismissNote?: string | undefined;
 }
 
+const fallback = {
+  environmentId: EnvironmentId.make("6c2a3803-2c01-477e-8242-b64aae77043b"),
+  threadId: ThreadId.make(
+    "mcp:launch:66faa4242c6d41abf18e6e4bf8f957122d0860b442728a2334eb8308a6d3f5f6",
+  ),
+};
+
+const commentDestination = Effect.fn("ForkInbox.commentDestination")(function* (
+  item: ForkInboxItem,
+  fromLink: boolean,
+) {
+  const here = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const candidates = new Set([item.answerToThreadId, item.sourceThreadId, ...item.aboutThreadIds]);
+  if (here === fallback.environmentId) candidates.add(fallback.threadId);
+  for (const id of candidates) {
+    if (id === null) continue;
+    const shell = yield* threads
+      .getThreadShell(id)
+      .pipe(
+        Effect.mapError(() =>
+          refused("delivery_failed", "Could not check the comment destination. Try again."),
+        ),
+      );
+    if (
+      shell !== null &&
+      !isThreadDone(shell) &&
+      shell.lineage.relationshipToParent !== "subagent"
+    ) {
+      return { environmentId: here, threadId: id, projectId: shell.projectId };
+    }
+  }
+  // A peer may not use this host as a relay to another linked machine.
+  if (!fromLink && here !== fallback.environmentId) return { ...fallback, projectId: null };
+  return yield* refused(
+    "delivery_failed",
+    "No active thread could receive this comment. Try again.",
+  );
+});
+
 /**
  * Closes a card on this environment with the user's answer and, for an answer or a skip, sends
  * it to the card's answering thread as the user's own message. If that send fails, the card
  * opens again so the user can retry.
  */
-export const answerLocal = Effect.fn("ForkInbox.answerLocal")(function* (input: AnswerInput) {
+export const answerLocal = Effect.fn("ForkInbox.answerLocal")(function* (
+  input: AnswerInput,
+  fromLink = false,
+) {
   const store = yield* storeOrFail;
   const item = yield* store.get(input.id).pipe(Effect.orDie);
   if (item === null) return yield* refused("not_found", `No Inbox card ${input.id} here.`);
@@ -97,7 +145,7 @@ export const answerLocal = Effect.fn("ForkInbox.answerLocal")(function* (input: 
       }),
     );
   }
-  const comment = input.comment?.trim() ? input.comment.trim() : null;
+  const comment = input.action === "dismiss" ? null : safeComment(item, input.comment);
   let option = null as (typeof item.options)[number] | null;
   if (input.action === "answer") {
     if (input.optionId !== undefined) {
@@ -111,7 +159,12 @@ export const answerLocal = Effect.fn("ForkInbox.answerLocal")(function* (input: 
     }
   }
   const dismissing = input.action === "dismiss";
-  const delivers = !dismissing && item.answerToThreadId !== null;
+  const destination =
+    input.action === "answer" && comment !== null
+      ? yield* commentDestination(item, fromLink)
+      : null;
+  const threadId = destination?.threadId ?? item.answerToThreadId;
+  const delivers = !dismissing && threadId !== null;
   const at = isoAt(yield* Clock.currentTimeMillis);
   const closedItem = yield* store
     .close({
@@ -125,13 +178,15 @@ export const answerLocal = Effect.fn("ForkInbox.answerLocal")(function* (input: 
         by: "user",
         resolvedAt: at,
         delivery: delivers ? "sent" : "none",
-        // Only a comment asks for a reply; a card no thread answers can only reply on a card.
-        replyIn:
-          comment === null || input.action === "dismiss"
-            ? null
-            : item.answerToThreadId === null
-              ? "card"
-              : (input.replyIn ?? "thread"),
+        ...(destination === null
+          ? {}
+          : {
+              deliveredTo: {
+                environmentId: destination.environmentId,
+                threadId: destination.threadId,
+              },
+            }),
+        replyIn: comment === null ? null : (input.replyIn ?? (destination ? "thread" : "card")),
         closedBy: "user",
         dismissReason: dismissing ? (input.dismissReason ?? null) : null,
         dismissNote: dismissing && input.dismissNote?.trim() ? input.dismissNote.trim() : null,
@@ -146,33 +201,52 @@ export const answerLocal = Effect.fn("ForkInbox.answerLocal")(function* (input: 
         ForkInboxStoreError: Effect.die,
       }),
     );
-  if (!delivers || item.answerToThreadId === null) return closedItem;
+  if (!delivers || threadId === null) return closedItem;
 
   const threads = yield* ThreadManagementService.ThreadManagementService;
-  const threadId = item.answerToThreadId;
+
   const deliveryFailed = (message: string) =>
     store
       .reopen(item.id)
       .pipe(Effect.orDie, Effect.andThen(Effect.fail(refused("delivery_failed", message))));
-  const shell = yield* threads.getThreadShell(threadId).pipe(Effect.option);
-  if (shell._tag === "None" || shell.value === null || shell.value.deletedAt !== null) {
+  const text = answerMessageText({
+    item,
+    recipient: threadId,
+    action: input.action === "skip" ? "skip" : "answer",
+    option,
+    comment,
+    replyIn: closedItem.resolution?.replyIn ?? null,
+  });
+  if (destination?.projectId === null) {
+    const peer = yield* Effect.serviceOption(PeerMcpClient.PeerMcpClient);
+    if (Option.isNone(peer)) return yield* deliveryFailed("Puffin is unavailable. Try again.");
+    const sent = yield* peer.value
+      .call({
+        environmentId: fallback.environmentId,
+        tool: "t3_thread_send",
+        arguments: { threadId, message: text, clientRequestId: `fork-inbox:${item.id}` },
+        limits: { runtimeMode: "full-access", interactionMode: "default" },
+        success: OrchestratorMcpThreadSendResult,
+      })
+      .pipe(Effect.result);
+    if (sent._tag === "Failure")
+      return yield* deliveryFailed("Could not deliver the comment to Puffin. Try again.");
+    return closedItem;
+  }
+  const shell =
+    destination ?? (yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null)));
+  if (shell === null || ("deletedAt" in shell && shell.deletedAt !== null)) {
     return yield* deliveryFailed("The thread this card answers to is gone.");
   }
   // Ids come from the card, so a repeated answer replays instead of sending twice.
   const messageId = MessageId.make(`fork-inbox:${item.id}`);
   const sent = yield* threads
     .sendToThread({
-      projectId: shell.value.projectId,
+      projectId: shell.projectId,
       commandId: CommandId.make(`fork-inbox:${item.id}`),
       threadId,
       messageId,
-      text: answerMessageText({
-        item,
-        action: input.action === "skip" ? "skip" : "answer",
-        option,
-        comment,
-        replyIn: closedItem.resolution?.replyIn ?? null,
-      }),
+      text,
       attachments: [],
       mode: "auto",
       // The user's own click: counted as the user's order, as the composer's send is.
@@ -278,7 +352,11 @@ export const answerForRpc = Effect.fn("ForkInbox.answerForRpc")(function* (
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const here = yield* environment.getEnvironmentId;
   if (input.environmentId === here) return { item: yield* answerLocal(input) };
-  const response = yield* peerRequest(input.environmentId, FORK_INBOX_LINK_ANSWER_ROUTE, {
+  const route =
+    input.action === "answer" && input.comment?.trim()
+      ? FORK_INBOX_LINK_COMMENT_ROUTE
+      : FORK_INBOX_LINK_ANSWER_ROUTE;
+  const response = yield* peerRequest(input.environmentId, route, {
     method: "POST",
     body: {
       id: input.id,

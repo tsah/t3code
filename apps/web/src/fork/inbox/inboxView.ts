@@ -64,7 +64,15 @@ export function nextOpenAfter(
   return after === undefined ? null : entryKey(after);
 }
 
-/** Whether the card takes answers at all: open, and not just something to read. */
+/** After a reply, follow the server's actual destination, including across machines. */
+export function inboxThread(entry: ForkInboxEntry) {
+  const { item } = entry;
+  if (item.resolution?.deliveredTo) return item.resolution.deliveredTo;
+  const threadId = item.answerToThreadId ?? item.sourceThreadId ?? item.aboutThreadIds[0];
+  return threadId ? { environmentId: entry.environmentId, threadId } : null;
+}
+
+/** All open cards take comments. Only decisions and questions offer answers and Skip. */
 export const isAnswerable = (item: ForkInboxItem): boolean =>
   item.status === "open" && (item.kind === "decision" || item.kind === "question");
 

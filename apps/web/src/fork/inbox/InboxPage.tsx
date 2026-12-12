@@ -78,6 +78,7 @@ import {
   dismissMenuKey,
   entryKey,
   inboxTitle,
+  inboxThread,
   isSnoozed,
   SNOOZE_CHOICES,
   type SnoozeChoice,
@@ -240,7 +241,7 @@ function CardRow({
   );
 }
 
-function CardDetail({
+export function CardDetail({
   entry,
   selectedOptionId,
   comment,
@@ -324,7 +325,7 @@ function CardDetail({
         ? gt`Tomorrow 9:00`
         : gt`Monday 9:00`;
   // A comment asks for a reply, in the thread (which opens) or on a new card. A plain pick does not.
-  const discussing = onOpenThread !== null && comment.trim() !== "";
+  const discussing = comment.trim() !== "";
 
   const onCommentKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
@@ -332,7 +333,7 @@ function CardDetail({
       onSend(!event.shiftKey);
     } else if (event.key === "Escape") {
       event.preventDefault();
-      event.currentTarget.blur();
+      event.currentTarget.closest<HTMLElement>('[tabindex="-1"]')?.focus();
     }
   };
 
@@ -417,9 +418,9 @@ function CardDetail({
         </ul>
       ) : null}
 
-      {open && dismissMenu !== null ? null : answerable ? (
+      {open && dismissMenu !== null ? null : open ? (
         <section className="flex flex-col gap-3">
-          {item.options.length > 0 ? (
+          {answerable && item.options.length > 0 ? (
             <div className="flex flex-wrap gap-2">
               {item.options.map((candidate, index) => {
                 const selected = candidate.id === selectedOptionId;
@@ -463,10 +464,25 @@ function CardDetail({
             rows={3}
           />
           <div className="flex flex-wrap items-center gap-2">
-            <Button disabled={blocker !== null || busy} onClick={() => onSend(true)}>
-              {discussing ? <T>Reply in the thread</T> : <T>Send</T>}
-              <Kbd>↵</Kbd>
-            </Button>
+            {!answerable ? (
+              <Button variant="outline" disabled={busy} onClick={onDismiss}>
+                <CircleCheckIcon />
+                {item.kind === "login" ? (
+                  <T>Dismiss</T>
+                ) : forkInboxCategoryOf(item) === "report" ? (
+                  <T>Read</T>
+                ) : (
+                  <T>Got it</T>
+                )}
+                <Kbd>d</Kbd>
+              </Button>
+            ) : null}
+            {answerable || discussing ? (
+              <Button disabled={blocker !== null || busy} onClick={() => onSend(true)}>
+                {discussing ? <T>Reply in the thread</T> : <T>Send</T>}
+                <Kbd>↵</Kbd>
+              </Button>
+            ) : null}
             {discussing ? (
               <Button
                 variant="outline"
@@ -484,14 +500,18 @@ function CardDetail({
                 <Kbd>a</Kbd>
               </Button>
             ) : null}
-            <Button variant="ghost-muted" disabled={busy} onClick={onSkip}>
-              <T>Skip</T>
-              <Kbd>s</Kbd>
-            </Button>
-            <Button variant="ghost-muted" disabled={busy} onClick={onDismiss}>
-              <T>Dismiss</T>
-              <Kbd>d</Kbd>
-            </Button>
+            {answerable ? (
+              <>
+                <Button variant="ghost-muted" disabled={busy} onClick={onSkip}>
+                  <T>Skip</T>
+                  <Kbd>s</Kbd>
+                </Button>
+                <Button variant="ghost-muted" disabled={busy} onClick={onDismiss}>
+                  <T>Dismiss</T>
+                  <Kbd>d</Kbd>
+                </Button>
+              </>
+            ) : null}
             {onOpenThread !== null ? (
               <Button variant="ghost-muted" onClick={onOpenThread}>
                 <T>Open thread</T>
@@ -499,7 +519,7 @@ function CardDetail({
               </Button>
             ) : null}
             <span className="text-muted-foreground text-xs">
-              {blocker === "pick"
+              {answerable && blocker === "pick"
                 ? gt`Pick an option or write a comment.`
                 : blocker === "comment"
                   ? gt`This option needs a comment.`
@@ -507,33 +527,6 @@ function CardDetail({
             </span>
           </div>
         </section>
-      ) : open ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" disabled={busy} onClick={onDismiss}>
-            <CircleCheckIcon />
-            {item.kind === "login" ? (
-              <T>Dismiss</T>
-            ) : forkInboxCategoryOf(item) === "report" ? (
-              <T>Read</T>
-            ) : (
-              <T>Got it</T>
-            )}
-            <Kbd>d</Kbd>
-          </Button>
-          {onAnnotate !== null ? (
-            <Button variant="ghost-muted" disabled={busy} onClick={onAnnotate}>
-              <HighlighterIcon />
-              <T>Annotate</T>
-              <Kbd>a</Kbd>
-            </Button>
-          ) : null}
-          {onOpenThread !== null ? (
-            <Button variant="ghost-muted" onClick={onOpenThread}>
-              <T>Open thread</T>
-              <Kbd>o</Kbd>
-            </Button>
-          ) : null}
-        </div>
       ) : (
         <div className="flex flex-col gap-1 text-muted-foreground text-sm">
           {item.resolution?.optionLabel ? (
@@ -949,7 +942,7 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
         ...(action !== "dismiss" && comment.trim() !== "" ? { comment } : {}),
         // With a comment, where the user will read the reply: the thread they open, or a card.
         ...(action === "answer" && comment.trim() !== ""
-          ? { replyIn: options.openThread === true && threadOf(entry) !== null ? "thread" : "card" }
+          ? { replyIn: options.openThread === true ? "thread" : "card" }
           : {}),
         ...(action === "dismiss" && options.dismissReason
           ? { dismissReason: options.dismissReason }
@@ -965,10 +958,9 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
       setPicks((current) => setIn(current, key, undefined));
       setComments((current) => setIn(current, key, undefined));
       if (options.annotations !== undefined) discardAnnotations(annotateDraftKey(entry));
-      const threadId = threadOf(entry);
-      // Only a comment or annotations start a discussion worth following in the thread.
-      if (options.openThread === true && comment.trim() !== "" && threadId !== null) {
-        openThread(entry.environmentId, threadId);
+      const destination = result.value.item.resolution?.deliveredTo;
+      if (options.openThread === true && destination) {
+        openThread(destination.environmentId, destination.threadId);
       } else {
         pageRef.current?.focus();
       }
@@ -980,8 +972,10 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
     appAtomRegistry.refresh(forkInboxList({ environmentId: localEnvironmentId, input: {} }));
   };
 
-  const threadOf = (entry: ForkInboxEntry) =>
-    entry.item.answerToThreadId ?? entry.item.sourceThreadId;
+  const pick = (key: string, optionId: string) =>
+    setPicks((current) =>
+      setIn(current, key, current.get(key) === optionId ? undefined : optionId),
+    );
 
   /** Snoozes a card until `until`, or wakes it with null. */
   const snooze = async (entry: ForkInboxEntry, until: Date | null) => {
@@ -1130,17 +1124,18 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
         const option = focused.item.options[action.index];
         if (option === undefined || !isAnswerable(focused.item)) return;
         event.preventDefault();
-        setPicks((current) => setIn(current, key, option.id));
+        pick(key, option.id);
         if (option.requiresComment) commentRef.current?.focus();
         return;
       }
       case "comment":
-        if (!isAnswerable(focused.item)) return;
+        if (focused.item.status !== "open") return;
         event.preventDefault();
         commentRef.current?.focus();
         return;
       case "send":
-        if (!isAnswerable(focused.item)) return;
+        if (focused.item.status !== "open") return;
+        if (target.closest("button:not([aria-pressed])")) return;
         event.preventDefault();
         void run(focused, "answer", { openThread: action.openThread });
         return;
@@ -1165,10 +1160,10 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
         startDismiss(focused);
         return;
       case "openThread": {
-        const threadId = threadOf(focused);
-        if (threadId === null) return;
+        const destination = inboxThread(focused);
+        if (destination === null) return;
         event.preventDefault();
-        openThread(focused.environmentId, threadId);
+        openThread(destination.environmentId, destination.threadId);
         return;
       }
       case "openLogin":
@@ -1184,7 +1179,7 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
     pageRef.current?.focus();
   }, []);
 
-  const focusedThread = focused === null ? null : threadOf(focused);
+  const focusedThread = focused === null ? null : inboxThread(focused);
 
   return (
     <SidebarInset
@@ -1257,9 +1252,7 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
                     error={errors.get(entryKey(focused)) ?? null}
                     busy={busyKey === entryKey(focused)}
                     commentRef={commentRef}
-                    onPick={(optionId) =>
-                      setPicks((current) => setIn(current, entryKey(focused), optionId))
-                    }
+                    onPick={(optionId) => pick(entryKey(focused), optionId)}
                     onComment={(text) =>
                       setComments((current) => setIn(current, entryKey(focused), text))
                     }
@@ -1271,7 +1264,7 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
                     onOpenThread={
                       focusedThread === null
                         ? null
-                        : () => openThread(focused.environmentId, focusedThread)
+                        : () => openThread(focusedThread.environmentId, focusedThread.threadId)
                     }
                     onAnnotate={
                       canAnnotate(focused.item) ? () => setAnnotatingKey(entryKey(focused)) : null
