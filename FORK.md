@@ -3,7 +3,7 @@
 This is a fork of [T3 Code](https://github.com/pingdotgg/t3code) that adds tools for running many agent threads at once and managing them from the keyboard and the phone. Everything else is upstream T3 Code, merged in every day.
 
 - **Branch:** `tsah/fork` on [github.com/tsah/t3code](https://github.com/tsah/t3code). Everyone runs this branch.
-- **Set it up:** [Setting up the fork](docs/user/fork-setup.md) has the steps and ready-made prompts for your coding agent, for a Mac and for a Linux server.
+- **Set it up:** [Setting up the fork](docs/user/fork-setup.md) explains how the features work together and gives you one prompt for Mac or Linux.
 - **Changes:** ask Tsah. The fork's code lives in `apps/{server,web,desktop}/src/fork/`, `packages/contracts/src/fork*.ts`, `apps/server/src/cli/fork*.ts` and small `// Fork-only` hooks in upstream files.
 
 ## Coordinate a project
