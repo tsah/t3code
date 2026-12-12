@@ -77,6 +77,7 @@ import {
   DISMISS_REASONS,
   dismissMenuKey,
   entryKey,
+  inboxTitle,
   isSnoozed,
   SNOOZE_CHOICES,
   type SnoozeChoice,
@@ -228,7 +229,7 @@ function CardRow({
     >
       <KindIcon kind={item.kind} className="mt-0.5" />
       <span className="min-w-0 flex-1">
-        <span className="block truncate">{item.title}</span>
+        <span className="block truncate">{inboxTitle(item)}</span>
         <span className="block truncate text-muted-foreground text-xs">
           {entry.environmentLabel}
           {open ? null : ` · ${statusLabel(item.status)}`}
@@ -353,7 +354,7 @@ function CardDetail({
           <span>{formatRelativeTimeLabel(item.createdAt)}</span>
           {open ? null : <Badge variant="secondary">{statusLabel(item.status)}</Badge>}
         </div>
-        <h2 className="font-semibold text-lg leading-snug">{item.title}</h2>
+        <h2 className="font-semibold text-lg leading-snug">{inboxTitle(item)}</h2>
         {item.risk === null ? null : <RiskChips risk={item.risk} />}
         {item.holdsUp.length > 0 ? (
           <div className="flex flex-wrap gap-1 text-xs">

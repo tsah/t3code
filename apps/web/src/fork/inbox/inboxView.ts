@@ -2,12 +2,26 @@
  * Fork-only: the Inbox page's rules, free of React — which card is focused, what a key does, and
  * whether a card's answer can be sent.
  */
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type {
   ForkInboxDismissReason,
   ForkInboxEntry,
   ForkInboxItem,
   ForkInboxOption,
 } from "@t3tools/contracts";
+
+/** Separate merge notices can have identical titles. Keep the reference visible even in a narrow list. */
+export function inboxTitle(item: ForkInboxItem): string {
+  if (item.kind !== "info") return item.title;
+  const references = new Set<string>();
+  for (const { url } of item.links) {
+    const link = sourceControlClients.parseChangeRequestUrl(url)?.link;
+    if (link) references.add(`${link.repository}#${link.number}`);
+  }
+  if (references.size !== 1) return item.title;
+  const [reference] = references;
+  return reference && !item.title.includes(reference) ? `${reference} · ${item.title}` : item.title;
+}
 
 export const entryKey = (entry: ForkInboxEntry): string =>
   `${entry.environmentId}:${entry.item.id}`;

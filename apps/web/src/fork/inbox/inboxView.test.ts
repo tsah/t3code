@@ -13,6 +13,7 @@ import {
   dismissMenuKey,
   canAnnotate,
   entryKey,
+  inboxTitle,
   isSnoozed,
   snoozeUntil,
   focusedEntry,
@@ -70,6 +71,23 @@ describe("focus", () => {
     entry("c"),
     entry("d", { status: "skipped" }),
   ];
+
+  it("distinguishes successive merge notices with the same title and generic PR labels", () => {
+    const notice = (number: number) =>
+      entry(String(number), {
+        kind: "info",
+        title: "Merged: same title",
+        links: [{ label: "PR", url: `https://github.com/acme/app/pull/${number}` }],
+      });
+    const first = notice(6191);
+    const next = notice(6198);
+    expect(nextOpenAfter([first, next], entryKey(first))).toBe(entryKey(next));
+    expect(inboxTitle(first.item)).toBe("acme/app#6191 · Merged: same title");
+    expect(inboxTitle(next.item)).toBe("acme/app#6198 · Merged: same title");
+    expect(inboxTitle({ ...first.item, links: [...first.item.links, ...next.item.links] })).toBe(
+      first.item.title,
+    );
+  });
 
   it("keeps the asked-for card, else the first open one", () => {
     expect(focusedEntry(entries, "env:c")?.item.id).toBe("c");
