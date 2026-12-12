@@ -44,6 +44,9 @@ const OptionParam = Schema.Struct({
   requiresComment: Schema.optional(Schema.Boolean),
 });
 
+const cardBodyHint =
+  "Markdown. Prefer a fenced mermaid diagram for flows or dependencies, or a short language-tagged code block for implementation details, whenever useful. Lead with the takeaway. Omit secrets.";
+
 const InboxPostTool = Tool.make("t3_inbox_post", {
   ...shared,
   description:
@@ -64,7 +67,7 @@ const InboxPostTool = Tool.make("t3_inbox_post", {
     risk: Schema.optional(ForkInboxRisk).annotate({
       description: "Required for merge, optional for design. Shown under the title.",
     }),
-    body: Schema.optional(Schema.String).annotate({ description: "Markdown." }),
+    body: Schema.optional(Schema.String).annotate({ description: cardBodyHint }),
     options: Schema.optional(Schema.Array(OptionParam)).annotate({
       description:
         "Up to 9. `requiresComment` makes the user type why, as for a rejection. Every submitted choice closes the card. Use a new card for a follow-up.",
@@ -108,7 +111,7 @@ const InboxPostTool = Tool.make("t3_inbox_post", {
 
 const InboxUpdateTool = Tool.make("t3_inbox_update", {
   ...shared,
-  description: "Change an open Inbox card this thread posted or answers to. Omitted fields stay.",
+  description: `Change an open Inbox card this thread posted or answers to. Omitted fields stay. Body: ${cardBodyHint}`,
   parameters: ForkInboxUpdateInput,
   success: Schema.Struct({ item: ForkInboxItem }),
 })

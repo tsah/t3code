@@ -8,6 +8,27 @@ One page that lists everything agents and scripts are waiting on you for: decisi
 - Open cards are listed by category: report, login, merge, alert, design call, decision, info. Within one, cards that hold up more come first, then the oldest.
 - Questions an agent asked inside a thread (AskUserQuestion) show as read-only rows under "Questions waiting in threads".
 
+## Diagrams and code on cards
+
+Lead with the result or decision. Prefer a small Mermaid graph when the reader needs to follow a flow, a dependency or a change of state. For a code change, show the few relevant lines in a language-tagged fence. Keep secrets and sign-in codes out of examples. Plain text works for a simple acknowledgment.
+
+The card body uses the same Markdown viewer as a thread. Click a diagram to expand it or choose **Show code** to inspect its source. Code blocks have a copy button. Send the Markdown directly in the body of `t3_inbox_post` or `t3_inbox_update`. With the CLI, `--body -` reads it from standard input.
+
+````markdown
+A cached result skips the database lookup.
+
+```mermaid
+flowchart LR
+  Request --> Cache
+  Cache -->|Hit| Result
+  Cache -->|Miss| Database --> Result
+```
+
+```ts
+const result = cache.get(key) ?? (await database.lookup(key));
+```
+````
+
 ## Where the reply comes
 
 A comment asks the agent something, so you choose where it answers. **Reply in the thread** (`Enter`, or `⌘/Ctrl+Enter` in the comment box) opens the thread and tells the agent you will read its answer there and it should post no new card. **Reply on a card** (`Shift+Enter`) keeps you in the Inbox and tells the agent you are not following the thread: it should do what the comment asks, then post the result on a new card with the same `dedupeKey`. The message says which, and the card's `resolution.replyIn` records it (`thread`, `card`, or null for an answer without a comment), as `t3 inbox get --json` and `t3 inbox list --json` show. Every open card accepts a comment without a choice, including reports, sign-ins and info cards. Press `c` to write one. Comments go to the first active thread among the answer thread, the source and the threads the card is about. If none is available, they go to [your configured manager](./fork-setup.md#route-comments-to-your-manager). Without a destination the card stays open. The app opens the actual recipient when you choose a thread reply. A failed send leaves your draft and card open. Got it, Read and Dismiss send nothing.

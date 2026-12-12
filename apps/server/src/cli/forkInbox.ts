@@ -199,7 +199,10 @@ const postCommand = Command.make("post", {
   ),
   title: optionalString("title", "One line. Every category but merge and design."),
   ...structuredFlags,
-  body: optionalString("body", "Markdown body, or - to read it from stdin."),
+  body: optionalString(
+    "body",
+    "Markdown body, or - for stdin. Prefer fenced mermaid diagrams or short language-tagged code examples where useful.",
+  ),
   option: Flag.String("option").pipe(
     Flag.withDescription(
       "An answer button: id:label[:primary|danger][:comment] (comment = the user must say why). Repeat, up to 9.",
@@ -530,7 +533,10 @@ const updateCommand = Command.make("update", {
   id: idArgument,
   title: optionalString("title", "New title (not for merge and design cards)."),
   ...structuredFlags,
-  body: optionalString("body", "New Markdown body, or - for stdin."),
+  body: optionalString(
+    "body",
+    "New Markdown body, or - for stdin. Prefer fenced mermaid diagrams or short language-tagged code examples where useful.",
+  ),
   category: Flag.Literals("category", [
     "report",
     "login",

@@ -15,6 +15,21 @@ it.each(["info", "report", "login"] as const)(
       kind: kind === "login" ? "login" : "info",
       category: kind,
       options: [],
+      body:
+        kind === "report"
+          ? [
+              "Requests go through the cache.",
+              "",
+              "```mermaid",
+              "flowchart LR",
+              "Browser --> Cache --> Server",
+              "```",
+              "",
+              "```ts",
+              "const ttlSeconds = 60;",
+              "```",
+            ].join("\n")
+          : "",
       login: kind === "login" ? { url: "https://example.org/", code: "EXAMPLE" } : null,
     });
     const ref = createRef<HTMLTextAreaElement>();
@@ -53,6 +68,20 @@ it.each(["info", "report", "login"] as const)(
     await using screen = await render(<Card />);
     if (kind === "login")
       await expect.element(screen.getByRole("link", { name: /approval page/ })).toBeVisible();
+    if (kind === "report") {
+      const diagram = screen.getByRole("button", { name: "Expand diagram" });
+      await expect.element(diagram).toBeVisible();
+      await expect.element(screen.getByText("Cache", { exact: true })).toBeVisible();
+      await expect.element(screen.getByText(/ttlSeconds/).first()).toBeVisible();
+      await screen.getByRole("button", { name: "Show code", exact: true }).click();
+      await expect
+        .element(screen.getByRole("button", { name: "Show diagram", exact: true }))
+        .toBeVisible();
+      await screen.getByRole("button", { name: "Show diagram", exact: true }).click();
+      await expect.element(diagram).toBeVisible();
+      expect(send).not.toHaveBeenCalled();
+      expect(dismiss).not.toHaveBeenCalled();
+    }
     const box = screen.getByRole("textbox");
     await box.click();
     await userEvent.keyboard(

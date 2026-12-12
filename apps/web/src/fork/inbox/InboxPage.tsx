@@ -372,7 +372,7 @@ export function CardDetail({
       </header>
 
       {item.body.trim() !== "" ? (
-        <div className="text-sm">
+        <div className="min-w-0 max-w-full text-sm">
           <ChatMarkdown cwd={undefined} text={item.body} environmentId={entry.environmentId} />
         </div>
       ) : null}
@@ -1054,8 +1054,8 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    // Keys in annotate mode reach here through its portal; they are its own.
-    if (annotatingKey !== null) return;
+    // Portals (expanded diagrams, code menus and annotations) own their keys.
+    if (annotatingKey !== null || !event.currentTarget.contains(event.target as Node)) return;
     const target = event.target as HTMLElement;
     if (target.closest("textarea, input, [contenteditable=true]")) return;
     if (
@@ -1135,7 +1135,7 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
         return;
       case "send":
         if (focused.item.status !== "open") return;
-        if (target.closest("button:not([aria-pressed])")) return;
+        if (target.closest("a, button:not([aria-pressed])")) return;
         event.preventDefault();
         void run(focused, "answer", { openThread: action.openThread });
         return;
