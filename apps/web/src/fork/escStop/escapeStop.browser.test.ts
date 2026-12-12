@@ -42,6 +42,19 @@ describe("deferStopToUnclaimedEscape", () => {
     expect(event.defaultPrevented).toBe(true);
   });
 
+  it("lets the caller stop immediately when upstream already waited for bubbling", () => {
+    const stop = vi.fn();
+    const editor = document.createElement("div");
+    document.body.append(editor);
+    const onBubble = (event: KeyboardEvent) => {
+      if (!deferStopToUnclaimedEscape(event, stop)) stop();
+    };
+    window.addEventListener("keydown", onBubble, { once: true });
+    editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    editor.remove();
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+
   it("yields to a menu or held send that prevents the Escape", () => {
     using press = pressInComposer({ key: "Escape" }, (event) => event.preventDefault());
     const { stop } = press;

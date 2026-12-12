@@ -1,12 +1,12 @@
 # Escape stops the turn (fork-only)
 
-Pressing `Esc` in the composer while the agent is working stops the running turn, as the stop button does. It exists only in this fork.
+Pressing `Esc` in the composer while the agent is working stops the running turn, as the stop button does. Upstream handles an empty composer. The fork also handles a composer with a draft.
 
 ## When Esc stops the turn
 
 All of these must hold:
 
-- The cursor is in the thread's composer.
+- The cursor is in the thread's composer, or outside editable fields, the terminal and the preview.
 - A turn is running or connecting.
 - Nothing else in the composer or on screen uses that `Esc` first (below).
 
@@ -29,7 +29,7 @@ In a side chat inside the main window, `Esc` does not stop either thread. In a t
 
 ## Turn it off or change the key
 
-The shortcut is the `thread.stop` command (**Thread: Stop** in **Settings → Keybindings**). Its default is `Esc` when the composer has focus and a turn is running (`composerFocus && turnRunning`).
+The shortcut is the `thread.stop` command (**Thread: Stop** in **Settings → Keybindings**). The fork adds `Esc` when the composer has focus and a turn is running (`composerFocus && turnRunning`) alongside the upstream shortcut.
 
 - To turn it off, choose **Unassign** from its row menu.
 - To use another key, rebind it there or in `keybindings.json`, for example:

@@ -94,8 +94,10 @@ The last matching rule in `keybindings.json` wins, even across different command
 
 ## Commands with special behavior
 
-- `thread.stop`: Interrupts the running turn. Default `Esc` while the composer is focused (fork-only; unbound upstream); an open menu, popup, or dialog takes Esc first. See [Escape stops the turn](./escape-stops-turn.md).
+- `thread.stop` (`Escape`) interrupts a turn outside text inputs and in the composer, including when a draft is present in this fork. Menus, dialogs, dictation and Find take priority. See [Escape stops the turn](./escape-stops-turn.md).
+- `thread.popout` (desktop only) opens the thread in its own window or returns it to the main window. Enable **Settings → Labs → Thread pop-out windows** and assign a shortcut to use it.
 - `thread.regenerateTitle`: Regenerates the focused thread's title (unbound by default).
+- `chat.citeSelection`: Cites the text selected in an assistant message, like clicking **Cite** (unbound by default).
 - `thread.undo` (`mod+z`): Undoes recent sidebar actions (unpin, settle, snooze, archive, discard draft) within 5 seconds, including consecutive actions of the same kind.
 - `navigation.back` (`mod+[`) / `navigation.forward` (`mod+]`): Moves through visited pages.
 - `chat.new` / `chat.newLocal` / `chat.newWithoutProject` (`mod+alt+n`): Start new threads using your [new-thread defaults](./thread-sidebar.md#start-a-thread) or [without a project](./thread-sidebar.md#start-without-a-project).

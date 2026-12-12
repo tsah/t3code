@@ -10,6 +10,8 @@ export function deferStopToUnclaimedEscape(
 ): boolean {
   if (event.key !== "Escape") return false;
   if (event.repeat || event.isComposing || event.keyCode === 229) return true;
+  // Upstream already deferred bare Escape to the bubble phase in useChatShortcuts.
+  if (event.eventPhase !== Event.CAPTURING_PHASE) return false;
   const onBubble = (bubbled: Event) => {
     target.removeEventListener("keydown", onBubble);
     if (bubbled === event && !bubbled.defaultPrevented) {
