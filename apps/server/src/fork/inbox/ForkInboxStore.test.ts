@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -12,8 +13,19 @@ import { answerLocal, closeCardsOfDoneThreads } from "./ForkInbox.ts";
 import { ForkInboxStore, layer as storeLayer } from "./ForkInboxStore.ts";
 
 const worker = ThreadId.make("thread:worker");
+const puffin = "remote";
+const manager = ThreadId.make("manager");
 const freshStore = (environmentId = "local") =>
-  Layer.merge(
+  Layer.mergeAll(
+    FileSystem.layerNoop({
+      readFileString: () =>
+        Effect.succeed(
+          JSON.stringify({
+            local: { environmentId: puffin, threadId: manager },
+            remote: { environmentId: puffin, threadId: manager },
+          }),
+        ),
+    }),
     storeLayer.pipe(Layer.provide(Layer.fresh(SqlitePersistence.layerMemory))),
     Layer.succeed(ServerEnvironment, {
       getEnvironmentId: Effect.succeed(EnvironmentId.make(environmentId)),
@@ -521,11 +533,6 @@ it.effect("a card its poster closed blocks nothing", () =>
   }).pipe(Effect.provide(freshStore())),
 );
 
-const puffin = "6c2a3803-2c01-477e-8242-b64aae77043b";
-const manager = ThreadId.make(
-  "mcp:launch:66faa4242c6d41abf18e6e4bf8f957122d0860b442728a2334eb8308a6d3f5f6",
-);
-
 it.effect("linked comments prefer the answer, then source, then about, then Puffin", () => {
   const sends: Array<Record<string, unknown>> = [];
   const source = ThreadId.make("source");
@@ -630,3 +637,26 @@ it.effect("a threadless login retries through Puffin without forwarding sign-in 
     expect(calls).toHaveLength(2);
   }).pipe(Effect.provide(Layer.mergeAll(freshStore(), threadsLayer([], { value: false }), peer)));
 });
+
+it.effect(
+  "an unconfigured installation never sends threadless comments to another user's manager",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ForkInboxStore;
+      const card = yield* store.post({
+        post: { kind: "info", title: "Personal note" },
+        sourceThreadId: null,
+        answerToThreadId: null,
+      });
+      const result = yield* answerLocal({
+        id: card.id,
+        action: "answer",
+        comment: "What changed?",
+      }).pipe(Effect.flip);
+      expect(result.reason).toBe("delivery_failed");
+      expect(result.message).toContain("No active thread");
+      expect((yield* store.get(card.id))?.status).toBe("open");
+    }).pipe(
+      Effect.provide(Layer.merge(freshStore("another-user"), threadsLayer([], { value: false }))),
+    ),
+);

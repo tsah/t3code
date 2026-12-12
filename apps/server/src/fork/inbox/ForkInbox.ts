@@ -3,6 +3,8 @@
  * linked environment's come over the link (`ForkInboxLinkHttp` there). An answer goes to the
  * environment that holds the card, which sends it to the answering thread as the user's message.
  */
+import * as NodeOS from "node:os";
+import * as FileSystem from "effect/FileSystem";
 import {
   CommandId,
   EnvironmentId,
@@ -76,12 +78,24 @@ export interface AnswerInput {
   readonly dismissNote?: string | undefined;
 }
 
-const fallback = {
-  environmentId: EnvironmentId.make("6c2a3803-2c01-477e-8242-b64aae77043b"),
-  threadId: ThreadId.make(
-    "mcp:launch:66faa4242c6d41abf18e6e4bf8f957122d0860b442728a2334eb8308a6d3f5f6",
+const decodeTargets = Schema.decodeOption(
+  Schema.fromJsonString(
+    Schema.Record(
+      Schema.String,
+      Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId }),
+    ),
   ),
-};
+);
+
+// Read at send time so existing cards use this installation's current manager.
+// Scope the file to this server even when multiple environments share a home.
+const commentTarget = Effect.fn("ForkInbox.commentTarget")(function* (here: EnvironmentId) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = `${NodeOS.homedir()}/.config/t3code-fork/inbox-comments.json`;
+  const raw = yield* fs.readFileString(path).pipe(Effect.orElseSucceed(() => ""));
+  const targets = decodeTargets(raw);
+  return Option.isSome(targets) ? targets.value[here] : undefined;
+});
 
 const commentDestination = Effect.fn("ForkInbox.commentDestination")(function* (
   item: ForkInboxItem,
@@ -90,7 +104,8 @@ const commentDestination = Effect.fn("ForkInbox.commentDestination")(function* (
   const here = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const candidates = new Set([item.answerToThreadId, item.sourceThreadId, ...item.aboutThreadIds]);
-  if (here === fallback.environmentId) candidates.add(fallback.threadId);
+  const fallback = yield* commentTarget(here);
+  if (here === fallback?.environmentId) candidates.add(fallback.threadId);
   for (const id of candidates) {
     if (id === null) continue;
     const shell = yield* threads
@@ -109,10 +124,11 @@ const commentDestination = Effect.fn("ForkInbox.commentDestination")(function* (
     }
   }
   // A peer may not use this host as a relay to another linked machine.
-  if (!fromLink && here !== fallback.environmentId) return { ...fallback, projectId: null };
+  if (fallback && !fromLink && here !== fallback.environmentId)
+    return { ...fallback, projectId: null };
   return yield* refused(
     "delivery_failed",
-    "No active thread could receive this comment. Try again.",
+    "No active thread could receive this comment. Check your Inbox comment destination.",
   );
 });
 
@@ -219,10 +235,11 @@ export const answerLocal = Effect.fn("ForkInbox.answerLocal")(function* (
   });
   if (destination?.projectId === null) {
     const peer = yield* Effect.serviceOption(PeerMcpClient.PeerMcpClient);
-    if (Option.isNone(peer)) return yield* deliveryFailed("Puffin is unavailable. Try again.");
+    if (Option.isNone(peer))
+      return yield* deliveryFailed("The linked machine is unavailable. Try again.");
     const sent = yield* peer.value
       .call({
-        environmentId: fallback.environmentId,
+        environmentId: destination.environmentId,
         tool: "t3_thread_send",
         arguments: { threadId, message: text, clientRequestId: `fork-inbox:${item.id}` },
         limits: { runtimeMode: "full-access", interactionMode: "default" },
@@ -230,7 +247,9 @@ export const answerLocal = Effect.fn("ForkInbox.answerLocal")(function* (
       })
       .pipe(Effect.result);
     if (sent._tag === "Failure")
-      return yield* deliveryFailed("Could not deliver the comment to Puffin. Try again.");
+      return yield* deliveryFailed(
+        "Could not deliver the comment to the linked thread. Try again.",
+      );
     return closedItem;
   }
   const shell =

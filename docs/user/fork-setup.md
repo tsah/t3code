@@ -2,6 +2,8 @@
 
 How a teammate installs Tsah's fork of T3 Code, on a Mac (desktop app) or a Linux server. Everyone runs the same fork: the `tsah/fork` branch of [github.com/tsah/t3code](https://github.com/tsah/t3code). Its owner merges upstream T3 Code into it every day, and the installed app keeps itself up to date from it. To ask for a fork change, ask Tsah. [FORK.md](../../FORK.md) lists what the fork adds.
 
+For the team workflow, install the app first, then [set up your manager and run a first task](#run-your-first-project-with-the-team).
+
 The quickest route is to give your coding agent one of the prompts below. The manual steps after them are the same thing, by hand.
 
 ## Prompt: set up the fork on my Mac
@@ -93,7 +95,87 @@ To go back to the official app, quit the fork and open the official one. Your da
 
 ## On a Linux server
 
-There is no desktop app and no self-update on Linux: the fork's CLI and background service are built on the machine and installed by `scripts/fork-install-cli.sh`. Clone to `~/dev/t3code-fork`, then follow [Installing the fork on a Linux server](./fork-server-install.md). Run the script again whenever you want the latest fork.
+There is no desktop app and no self-update on Linux: the fork's CLI and background service are built on the machine and installed by `scripts/fork-install-cli.sh`. Run `git clone -b tsah/fork https://github.com/tsah/t3code.git ~/dev/t3code-fork`, then follow [Installing the fork on a Linux server](./fork-server-install.md). Run the script again whenever you want the latest fork.
+
+## Run your first project with the team
+
+Start with one machine, one project and one task. The Mac app is enough. If you also use a Linux server, choose one machine to hold the project, manager and ledger. Install the team tools there. Connect the Mac to that machine in **Settings → Environments**. Keep the ledger in one place.
+
+### Who does what
+
+| Role            | Owns                                                                                                                 | Example                                                                |
+| --------------- | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| You             | Goal, constraints and decisions                                                                                      | “Find why the export is slow. No production changes.”                  |
+| General manager | A pinned thread for priorities across projects and areas. It routes new work and summarizes what needs you.          | Sends the investigation to the exports orchestrator.                   |
+| Orchestrator    | A pinned thread for one area. It breaks work into tasks, tracks each in the ledger and reviews the results.          | Asks one worker to reproduce the delay and another to check the query. |
+| Worker          | One task in its own worktree. It records evidence, reports to the orchestrator and answers questions about its work. | Shows where the time goes and proposes a fix.                          |
+
+Start in the manager when you are unsure who owns a task. Go straight to the orchestrator for work in a known area. Open **⌘K** to find the group and press **Enter** on its heading to open the lead thread. Launched workers continue when you stop the parent. To halt the work, stop the workers too.
+
+### Install the team tools
+
+The fork supplies threads and the Inbox. The private [team skills](https://github.com/Legacy-AI-Ltd/t3-team-skills) supply the manager instructions, workshop tools and ledger. You need repository access, GitHub SSH access, Python 3.11+, Git, an authenticated GitHub CLI and the fork's `t3` command. On Mac, use **Settings → About → t3 command → Add to PATH** and reopen the terminal if needed.
+
+1. Open your product repository as a T3 project. Sign in to at least one provider and send a short message. Use a dedicated parent directory for the product clone because the installer places shared instructions above it.
+2. On the machine running that project, run the following. Keep `~/.local/bin` on your shell PATH.
+
+   ```sh
+   git clone git@github.com:Legacy-AI-Ltd/t3-team-skills.git ~/dev/t3-team-skills
+   cd ~/dev/t3-team-skills
+   mkdir -p ~/.config/t3-team-skills
+   cp -n config.example.toml ~/.config/t3-team-skills/config.toml
+   gh auth status
+   t3 inbox list
+   ```
+
+3. Edit `~/.config/t3-team-skills/config.toml`. Replace the examples with your GitHub login, timezone, repository, default branch, ticket prefix, project name, product clone path, worktrees directory and available provider IDs. Ask an agent in that project to read the environment ID with `t3_environment_links` and confirm the project with `t3_project_list`. Set `t3.environment_id` to the project host. Leave `t3.manager_thread` empty until the manager exists. Keep secrets out of the file.
+4. Ensure your harness's skills directory exists (`~/.agents/skills` for Codex or `~/.claude/skills` for Claude). Review existing links first. The installer replaces matching symlinks and skips regular files. From the team skills clone run `t3-workshops/install`, then `ledger threads` and `t3-fleet`. An empty ledger is normal. Start a fresh T3 thread so it sees the skills.
+5. Read the [manager instructions](https://github.com/Legacy-AI-Ltd/t3-team-skills/blob/main/personas/general-manager/AGENTS.md). Put your boundaries in `~/.config/t3-team-skills/manager-orders.md`, including which repositories the manager may change and when it may merge. The [persona setup](https://github.com/Legacy-AI-Ltd/t3-team-skills/blob/main/personas/README.md) uses full access and scheduled routines. Review those permissions and schedules before enabling them.
+
+Paste this in the product project after reviewing the setup.
+
+```text
+Use ~/dev/t3-team-skills/personas/README.md and my local team config.
+Start and pin my general manager, or reuse it if it already exists.
+Save its ID in t3.manager_thread. Configure the Inbox fallback below
+on each machine that owns cards. Show me the proposed routine schedule
+before enabling it. Check the manager can read the ledger and tell me
+where to send my first task. Do not push, merge or deploy anything.
+```
+
+### Route comments to your manager
+
+On each server that owns cards, including the Mac's local server, add an entry to `~/.config/t3code-fork/inbox-comments.json`. Create the directory if needed. Replace all three placeholders with your own IDs. The key is the environment that stores the card. The destination comes from `t3.environment_id` and `t3.manager_thread` in your team config. For a single machine the two environment IDs match.
+
+```json
+{
+  "CARD_HOST_ENVIRONMENT_ID": {
+    "environmentId": "MANAGER_ENVIRONMENT_ID",
+    "threadId": "MANAGER_THREAD_ID"
+  }
+}
+```
+
+The server reads this file when you comment, including on old cards. A remote manager needs a writable link from the local server. A linked server cannot relay a comment to a third machine. Put the manager on the server that owns your remote cards. If no destination is available, the card stays open. Check the IDs, link and manager status, then retry.
+
+### Try the whole flow
+
+Send this to your manager, replacing “exports” with an area of your project.
+
+```text
+Create or reuse a pinned exports orchestrator using t3-workshops.
+Record it in my manager orders. Ask it to track one read-only task
+in the ledger and launch one worker in a new worktree to find the
+export entry point and one relevant test. Have the worker post an
+Inbox info card with the paths and answer my follow-up there.
+Keep the worker active until I acknowledge the result. No edits,
+pushes, merges or deployments.
+```
+
+1. Check **⌘K** for the orchestrator and worker. Ask the manager “What is in progress and what needs me?” Its summary should match the ledger.
+2. Open **⌘I**. On the worker's card, press **c**, type “How do I run that test?” and press **⌘Enter**. The receiving thread opens. To stay in the Inbox and ask for another card instead, use **⇧⌘Enter**. Use Ctrl in place of ⌘ on Linux.
+3. For real decisions the thread with the evidence posts options and a recommendation. Pick a number and press **Enter** to submit. A comment without a choice asks a question. Either closes the card. **Got it**, **Read** and **Dismiss** acknowledge without messaging anyone. Use **z** to snooze for later.
+4. Ask the orchestrator to finish the trial, close the ledger row and settle the worker. Keep the orchestrator and manager for the next task. When ready, follow the [team README](https://github.com/Legacy-AI-Ltd/t3-team-skills#install) to schedule the hourly stale-task check.
 
 ## After setup
 
