@@ -1158,6 +1158,11 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
 });
 
 const threadSendCommand = Command.make("send", {
+  // Fork-only: normal sends use the same live delivery as the composer.
+  queue: Flag.Boolean("queue").pipe(
+    Flag.withDescription("Request a separate turn even if the current turn can accept messages."),
+    Flag.withDefault(false),
+  ),
   ...projectLocationFlags,
   thread: threadArgument,
   message: messageArgument,
@@ -1166,7 +1171,7 @@ const threadSendCommand = Command.make("send", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Send a message to a thread. A busy thread gets it as its next turn; nothing is interrupted. A thread waiting on a question gets it as the answer.",
+    "Send a message to a thread. Join the current turn when possible, otherwise start or queue a turn. A thread waiting on a question gets it as the answer.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -1197,7 +1202,13 @@ const threadSendCommand = Command.make("send", {
           }
           const sent = yield* tools.call(
             "t3_thread_send",
-            { threadId, message, mode: "queue", ...output },
+            // Fork-only: a structured result needs its own turn.
+            {
+              threadId,
+              message,
+              mode: flags.queue || Option.isSome(flags.outputSchema) ? "queue" : "auto",
+              ...output,
+            },
             OrchestratorMcpThreadSendResult,
           );
           if (flags.wait) {

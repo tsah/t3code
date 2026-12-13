@@ -240,6 +240,72 @@ it.effect("list shows that a thread is waiting for an answer, not only that it i
   ),
 );
 
+it.effect("send joins a live turn unless a separate turn is requested", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-send-" });
+    yield* persistServerRuntimeState({
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+    const calls: Array<{ readonly tool: string; readonly args: unknown }> = [];
+    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
+      Effect.succeed({
+        call: (tool, args) => {
+          calls.push({ tool, args });
+          if (tool === "t3_pending_request")
+            return Effect.succeed({ structuredContent: { requestIds: [] } });
+          if (tool !== "t3_thread_send") return Effect.die(`unexpected ${tool} call`);
+          return Effect.succeed({
+            structuredContent: {
+              threadId,
+              runId,
+              messageId: "message-1",
+              status: "running",
+              delivery: "steered",
+            },
+          });
+        },
+      }),
+    );
+    const schemaFile = path.join(baseDir, "schema.json");
+    const outputSchema = { type: "object" };
+    yield* fs.writeFileString(schemaFile, JSON.stringify(outputSchema));
+    for (const [extra, expected] of [
+      [[], { mode: "auto" }],
+      [["--queue"], { mode: "queue" }],
+      [["--output-schema", schemaFile], { mode: "queue", outputSchema }],
+    ] as const) {
+      yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+        "send",
+        threadId,
+        "ready",
+        "--base-dir",
+        baseDir,
+        ...extra,
+      ]);
+      assert.deepStrictEqual(calls.at(-1), {
+        tool: "t3_thread_send",
+        args: { threadId, message: "ready", ...expected },
+      });
+    }
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+      ),
+    ),
+  ),
+);
+
 it.effect("send answers the question a thread waits on instead of queuing behind it", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
