@@ -1733,6 +1733,8 @@ export const ServerSettings = Schema.Struct({
   /** Skill names hidden from every agent on this environment. */
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   forkUsageTakeover: Schema.optionalKey(ForkUsageTakeoverSettings), // Fork-only
+  /** Fork-only: the page `pinnedPage.open` shows until a client pins or unpins its own. */
+  forkPinnedPageUrl: Schema.optionalKey(TrimmedString),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -2401,6 +2403,7 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   disabledSkills: Schema.optionalKey(DisabledSkills),
   forkUsageTakeover: Schema.optionalKey(ForkUsageTakeoverSettings), // Fork-only
+  forkPinnedPageUrl: Schema.optionalKey(TrimmedString), // Fork-only
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 

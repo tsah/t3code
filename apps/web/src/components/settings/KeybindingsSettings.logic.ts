@@ -556,6 +556,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "thread.undo": msg("Thread: Undo"),
   "lineage.toggle": msg("Lineage: Toggle"), // Fork-only
   "inbox.open": msg("Inbox: Toggle"), // Fork-only
+  "pinnedPage.open": msg("Browser: Open pinned page"), // Fork-only
 };
 
 // Whole labels: search titles keep the encoded message, which cannot nest another one.

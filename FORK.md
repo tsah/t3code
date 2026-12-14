@@ -18,6 +18,7 @@ This is a fork of [T3 Code](https://github.com/pingdotgg/t3code) that adds tools
 | [Annotate replies](#annotate-replies)             | Mark lines of a reply from the keyboard, add notes, and send them all back as one message.                            | `mod+y`                                              |
 | [Thread lineage](#thread-lineage)                 | A full-screen tree of every thread on every linked machine: who started whom, and what needs you first.               | `mod+k` (the command palette moves to `mod+shift+y`) |
 | [Escape stops the turn](#escape-stops-the-turn)   | `Esc` in the composer stops the running turn.                                                                         | `thread.stop`, default `Esc`                         |
+| [Pinned page](#pinned-page)                       | One page you pin, such as a status page, opens in the thread's browser with one key.                                  | `mod+alt+p`; `forkPinnedPageUrl`                     |
 | [Launched threads](#launched-threads)             | Threads an agent launches remember their parent, keep running when it stops, and report back when they finish.        | `t3_thread_launch`, `notifyParent`                   |
 | [Usage-limit takeover](#usage-limit-takeover)     | When a thread hits a usage limit, it moves to your next account and carries on.                                       | Settings → Usage-limit takeover; `forkUsageTakeover` |
 | [Queued provider switch](#queued-provider-switch) | An agent's provider switch waits for the thread's background work instead of failing.                                 | `t3_thread_configure`, `whenIdle`                    |
@@ -47,6 +48,12 @@ Code: `apps/web/src/fork/lineage`. Docs: [Thread lineage](docs/user/lineage-view
 `Esc` in the composer stops the running turn, unless an open menu, the find bar or a held send takes that `Esc` first. Rebind or unbind `thread.stop` in Settings → Keybindings.
 
 Code: `apps/web/src/fork/escStop`. Docs: [Escape stops the turn](docs/user/escape-stops-turn.md).
+
+## Pinned page
+
+`mod+alt+p` shows the page you pinned in the open thread's browser, switching to a tab that already shows it. Pin the page in the browser with **Pin this browser page** in the command palette; the pin is kept on that device. A machine can supply a default with `forkPinnedPageUrl` in its `settings.json`.
+
+Code: `apps/web/src/fork/pinnedPage`. Docs: [Keyboard shortcuts](docs/user/keybindings.md#pinned-page).
 
 ## Launched threads
 

@@ -277,6 +277,7 @@ import {
 import { useCommandPaletteSettingsItems } from "./CommandPaletteSettingsItems";
 import { useCommandPaletteThemeItems } from "./CommandPaletteThemeItems";
 import { lineagePaletteItem } from "../fork/lineage/lineagePaletteItem"; // Fork-only
+import { usePinnedPagePaletteItems } from "../fork/pinnedPage/pinnedPagePaletteItems"; // Fork-only
 import { useForkSelfUpdatePaletteItems } from "../fork/selfUpdate/forkSelfUpdate"; // Fork-only
 import {
   PORT_FORWARD_GROUP_PREFIX,
@@ -651,6 +652,7 @@ function OpenCommandPaletteDialog(props: {
   const activeDescendantSubagentShells = useDescendantSubagentShells(activeThreadRefForSubagents);
   const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
   const forkSelfUpdateItems = useForkSelfUpdatePaletteItems(); // Fork-only
+  const pinnedPageItems = usePinnedPagePaletteItems(activeThreadRefForSubagents); // Fork-only
   const portForwardItem = useCommandPalettePortForwardItem({
     activeThread: activeThread ?? null,
     query: deferredQuery,
@@ -2101,7 +2103,7 @@ function OpenCommandPaletteDialog(props: {
       await navigate({ to: "/usage" });
     },
   });
-  actionItems.push(lineagePaletteItem(gt), ...forkSelfUpdateItems); // Fork-only
+  actionItems.push(lineagePaletteItem(gt), ...pinnedPageItems, ...forkSelfUpdateItems); // Fork-only
 
   for (const direction of [1, -1] as const) {
     const title =

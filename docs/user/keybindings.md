@@ -52,6 +52,12 @@ Remap under **Copy Link or Thread** and **Copy Number** in **Settings → Keybin
 
 `mod+i` (`inbox.open`) opens the Inbox; press it again to go back. See [Inbox](./inbox.md) (fork-only).
 
+## Pinned page
+
+`mod+alt+p` (`pinnedPage.open`) shows one page you pinned, such as a status page, in the open thread's browser (fork-only). To pin a page, open it in the browser, then choose **Pin this browser page** in the command palette. If a tab already shows that page, the shortcut switches to it instead of opening another. The pin is kept on this device. Choose **Unpin page** in the command palette to remove it.
+
+To give every device a page without pinning, set `"forkPinnedPageUrl": "https://…"` in the server's `settings.json` (`~/.t3/userdata/settings.json` by default). Threads on that machine use it until a device pins or unpins its own page.
+
 ## Hardware keyboards on iPad and Android
 
 - **iPad**: `Cmd+1`–`Cmd+9` open the first nine visible threads; `Cmd+K` opens the command palette (prefix with `>` for actions only); `Cmd+Shift+H` cycles host on a new thread. `Return` sends (`Shift+Return` for newline; `Cmd+Return` for opposite follow-up). Change Return behavior in **Settings → Keyboard**.

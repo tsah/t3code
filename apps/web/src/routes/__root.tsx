@@ -20,6 +20,7 @@ import { CommandPalette } from "../components/CommandPalette";
 import { CustomSnoozeDialogHost, UseInAnotherAppDialogHost } from "../components/LazyRootDialogs";
 import { LineageViewHost } from "../fork/lineage/LineageViewHost"; // Fork-only
 import { InboxShortcutHost } from "../fork/inbox/InboxShortcutHost"; // Fork-only
+import { PinnedPageShortcutHost } from "../fork/pinnedPage/PinnedPageShortcutHost"; // Fork-only
 import { ForkSelfUpdateNotices } from "../fork/selfUpdate/forkSelfUpdate"; // Fork-only
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
 import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
@@ -223,6 +224,7 @@ function RootRouteBranch() {
       <UseInAnotherAppDialogHost />
       <LineageViewHost /> {/* Fork-only */}
       <InboxShortcutHost /> {/* Fork-only */}
+      <PinnedPageShortcutHost /> {/* Fork-only */}
       <ForkSelfUpdateNotices /> {/* Fork-only */}
       {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
     </>
