@@ -19,6 +19,7 @@ import { toastManager } from "~/components/ui/toast";
 import type { ComposerHandleRef } from "~/composerHandleContext";
 import { cn, randomUUID } from "~/lib/utils";
 import { useTimelineVisibleTurnItems } from "~/state/entities";
+import { pageKeyFraction } from "../pageKeyFraction";
 import {
   adjacentAnnotation,
   annotationAt,
@@ -74,16 +75,6 @@ const MOTION_KEYS: Readonly<Record<string, Motion>> = {
   g: "top",
   G: "bottom",
 };
-
-/** How far a paging key scrolls, in views: PageDown/Up a whole one, ctrl+d/u half of one. */
-function pageKeyFraction(event: React.KeyboardEvent): number | null {
-  if (event.altKey || event.metaKey || event.shiftKey) return null;
-  if (!event.ctrlKey && event.key === "PageDown") return 1;
-  if (!event.ctrlKey && event.key === "PageUp") return -1;
-  if (event.ctrlKey && event.key === "d") return 0.5;
-  if (event.ctrlKey && event.key === "u") return -0.5;
-  return null;
-}
 
 export interface AnnotateReply {
   readonly messageId: MessageId;

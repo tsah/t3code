@@ -1093,17 +1093,16 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
         return;
       }
     }
-    const action = keyAction({
-      key: event.key,
-      modifier: event.metaKey || event.ctrlKey || event.altKey,
-      shift: event.shiftKey,
-    });
+    const action = keyAction(event);
     if (action === null) return;
     if (action.type === "scroll" || action.type === "scrollPage") {
-      const pane = cardPaneRef.current;
-      if (pane === null) return;
+      const card = cardPaneRef.current;
+      if (card === null) return;
       event.preventDefault();
-      const distance = action.type === "scroll" ? 80 : pane.clientHeight * 0.85;
+      // Narrow layouts scroll the whole page. On desktop the card and list scroll separately.
+      const pane = getComputedStyle(card).overflowY === "auto" ? card : event.currentTarget;
+      const distance =
+        action.type === "scroll" ? 80 : pane.clientHeight * (event.key === " " ? 0.85 : 1);
       pane.scrollBy({ top: action.step * distance, behavior: "smooth" });
       return;
     }
@@ -1284,10 +1283,10 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
               )}
               <p className="hidden text-center text-muted-foreground text-xs md:block">
                 <T>
-                  j/k scroll · h/l previous/next card · 1–9 pick · c comment · Enter send (with a
-                  comment, the reply comes in the thread, which opens) · Shift+Enter send, reply on
-                  a card · a annotate · z snooze · s skip · d dismiss · o open thread · g open login
-                  page · b card list
+                  j/k scroll · Page Up/Down page · Ctrl+U/D half page · h/l previous/next card · 1–9
+                  pick · c comment · Enter send (with a comment, the reply comes in the thread,
+                  which opens) · Shift+Enter send, reply on a card · a annotate · z snooze · s skip
+                  · d dismiss · o open thread · g open login page · b card list
                 </T>
               </p>
             </div>

@@ -9,6 +9,7 @@ import type {
   ForkInboxItem,
   ForkInboxOption,
 } from "@t3tools/contracts";
+import { pageKeyFraction, type PageKey } from "../pageKeyFraction";
 
 /** Separate merge notices can have identical titles. Keep the reference visible even in a narrow list. */
 export function inboxTitle(item: ForkInboxItem): string {
@@ -108,12 +109,10 @@ export type InboxKeyAction =
  * What a key does on the page, outside the comment box: j/k scroll the card, h/l move between
  * cards, b shows or hides the card list, the rest act on the card.
  */
-export function keyAction(input: {
-  readonly key: string;
-  readonly modifier: boolean;
-  readonly shift?: boolean;
-}): InboxKeyAction | null {
-  if (input.modifier) return null;
+export function keyAction(input: PageKey): InboxKeyAction | null {
+  const page = pageKeyFraction(input);
+  if (page !== null) return { type: "scrollPage", step: page };
+  if (input.metaKey || input.altKey || input.ctrlKey) return null;
   switch (input.key) {
     case "j":
     case "ArrowDown":
@@ -122,7 +121,7 @@ export function keyAction(input: {
     case "ArrowUp":
       return { type: "scroll", step: -1 };
     case " ":
-      return { type: "scrollPage", step: input.shift === true ? -1 : 1 };
+      return { type: "scrollPage", step: input.shiftKey === true ? -1 : 1 };
     case "l":
     case "ArrowRight":
       return { type: "move", step: 1 };
@@ -132,7 +131,7 @@ export function keyAction(input: {
     case "c":
       return { type: "comment" };
     case "Enter":
-      return { type: "send", openThread: input.shift !== true };
+      return { type: "send", openThread: input.shiftKey !== true };
     case "s":
       return { type: "skip" };
     case "d":

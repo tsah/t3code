@@ -132,30 +132,41 @@ describe("answers", () => {
 });
 
 describe("keyAction", () => {
+  it("pages through the card without treating Ctrl+D as dismiss", () => {
+    expect(keyAction({ key: "PageUp" })).toEqual({ type: "scrollPage", step: -1 });
+    expect(keyAction({ key: "PageDown" })).toEqual({ type: "scrollPage", step: 1 });
+    expect(keyAction({ key: "u", ctrlKey: true })).toEqual({ type: "scrollPage", step: -0.5 });
+    expect(keyAction({ key: "d", ctrlKey: true })).toEqual({ type: "scrollPage", step: 0.5 });
+    expect(keyAction({ key: "d" })).toEqual({ type: "dismiss" });
+    expect(keyAction({ key: "d", metaKey: true })).toBeNull();
+    expect(keyAction({ key: "d", ctrlKey: true, altKey: true })).toBeNull();
+    expect(keyAction({ key: "PageDown", shiftKey: true })).toBeNull();
+  });
+
   it("scrolls with j/k, moves between cards with h/l, and ignores modified keys", () => {
-    expect(keyAction({ key: "j", modifier: false })).toEqual({ type: "scroll", step: 1 });
-    expect(keyAction({ key: "ArrowUp", modifier: false })).toEqual({ type: "scroll", step: -1 });
-    expect(keyAction({ key: " ", modifier: false, shift: true })).toEqual({
+    expect(keyAction({ key: "j" })).toEqual({ type: "scroll", step: 1 });
+    expect(keyAction({ key: "ArrowUp" })).toEqual({ type: "scroll", step: -1 });
+    expect(keyAction({ key: " ", shiftKey: true })).toEqual({
       type: "scrollPage",
       step: -1,
     });
-    expect(keyAction({ key: "l", modifier: false })).toEqual({ type: "move", step: 1 });
-    expect(keyAction({ key: "ArrowLeft", modifier: false })).toEqual({ type: "move", step: -1 });
-    expect(keyAction({ key: "3", modifier: false })).toEqual({ type: "pick", index: 2 });
-    expect(keyAction({ key: "0", modifier: false })).toBeNull();
-    expect(keyAction({ key: "Enter", modifier: false })).toEqual({
+    expect(keyAction({ key: "l" })).toEqual({ type: "move", step: 1 });
+    expect(keyAction({ key: "ArrowLeft" })).toEqual({ type: "move", step: -1 });
+    expect(keyAction({ key: "3" })).toEqual({ type: "pick", index: 2 });
+    expect(keyAction({ key: "0" })).toBeNull();
+    expect(keyAction({ key: "Enter" })).toEqual({
       type: "send",
       openThread: true,
     });
-    expect(keyAction({ key: "Enter", modifier: false, shift: true })).toEqual({
+    expect(keyAction({ key: "Enter", shiftKey: true })).toEqual({
       type: "send",
       openThread: false,
     });
-    expect(keyAction({ key: "a", modifier: false })).toEqual({ type: "annotate" });
-    expect(keyAction({ key: "s", modifier: false })).toEqual({ type: "skip" });
-    expect(keyAction({ key: "g", modifier: false })).toEqual({ type: "openLogin" });
-    expect(keyAction({ key: "b", modifier: false })).toEqual({ type: "toggleList" });
-    expect(keyAction({ key: "j", modifier: true })).toBeNull();
+    expect(keyAction({ key: "a" })).toEqual({ type: "annotate" });
+    expect(keyAction({ key: "s" })).toEqual({ type: "skip" });
+    expect(keyAction({ key: "g" })).toEqual({ type: "openLogin" });
+    expect(keyAction({ key: "b" })).toEqual({ type: "toggleList" });
+    expect(keyAction({ key: "j", metaKey: true })).toBeNull();
   });
 });
 

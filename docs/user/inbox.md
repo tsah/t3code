@@ -52,6 +52,8 @@ Posters give `area`, `task` and `risk` instead of a title (`--area`, `--task`, `
 | Key                 | Does                                                                                                  |
 | ------------------- | ----------------------------------------------------------------------------------------------------- |
 | `j` / `k`, ↓/↑      | Scroll the card                                                                                       |
+| Page Up / Page Down | Scroll up or down one page                                                                            |
+| Ctrl+U / Ctrl+D     | Scroll up or down half a page                                                                         |
 | Space / Shift+Space | Scroll the card a page                                                                                |
 | `h` / `l`, ←/→      | Previous / next card                                                                                  |
 | `1`–`9`             | Pick an option                                                                                        |
