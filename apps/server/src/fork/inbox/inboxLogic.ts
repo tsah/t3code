@@ -457,6 +457,10 @@ export function safeComment(item: ForkInboxItem, raw: string | undefined): strin
   return text;
 }
 
+// Tsah: an acknowledgment card for "stop sending these" is itself the noise he asked to stop.
+const STOP_REQUEST_EXEMPTION =
+  "If the comment only asks to stop or suppress notices, apply it silently: no new card and no reply about it.";
+
 /**
  * The user's answer as the message the answering thread receives. The first line is what
  * agents and the automerge skill match: `[T3 Inbox] <title>: <option label>`. A thread that did
@@ -479,12 +483,14 @@ export const answerMessageText = (input: {
       lines.push(
         "",
         "The user will read your answer in this thread. Answer here; post no new card.",
+        STOP_REQUEST_EXEMPTION,
       );
     } else if (input.replyIn === "card") {
       lines.push(
         "",
         "The user is not following this thread. Do what the comment asks (rework, dig, fix), then post the result on a new card (same dedupeKey).",
         `Use subjectVersion reply-${input.item.id} so the acknowledgment does not suppress your reply.`,
+        STOP_REQUEST_EXEMPTION,
       );
     }
   }

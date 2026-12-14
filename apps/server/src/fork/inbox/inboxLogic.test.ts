@@ -347,6 +347,11 @@ describe("answerMessageText with a reply place", () => {
       "The user is not following this thread. Do what the comment asks (rework, dig, fix), then post the result on a new card (same dedupeKey).",
     );
     expect(text("card")).toContain("subjectVersion reply-ibx_1");
+    const stopExemption =
+      "If the comment only asks to stop or suppress notices, apply it silently: no new card and no reply about it.";
+    expect(text("thread")).toContain(stopExemption);
+    expect(text("card")).toContain(stopExemption);
+    expect(text(null)).not.toContain(stopExemption);
     expect(text(null)).toBe("[T3 Inbox] Merge PR 42?: comment\n\nWhy?\n\n(Inbox card ibx_1)");
   });
 });
