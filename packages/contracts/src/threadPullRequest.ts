@@ -127,6 +127,11 @@ export const ThreadPullRequestWatch = Schema.Struct({
   checksPending: Schema.optional(Schema.Boolean),
   /** How long the watch holds its thread. Absent means until every check finished. */
   until: Schema.optional(Schema.Literal("merged")),
+  /**
+   * Fork-only: the agent watched again after the pass was told on this head, so the next read with
+   * checks owes one wake for the non-required checks still running then.
+   */
+  rearmed: Schema.optional(Schema.Boolean),
 });
 export type ThreadPullRequestWatch = typeof ThreadPullRequestWatch.Type;
 

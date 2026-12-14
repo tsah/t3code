@@ -15,6 +15,7 @@ import {
   PullRequestOperationError,
   SourceControlProviderKind,
   ThreadId,
+  type ThreadPullRequestWatch,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
@@ -388,6 +389,91 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         watching: true,
       });
       assert.isTrue((yield* watchOf)?.checksPending);
+    }),
+  );
+
+  // Fork-only regression: watching again after an early guard pass could never wake.
+  it.effect("watching again after a told pass rearms an active or ended watch", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-pull-request-rearm");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("pr-rearm-create"),
+        threadId,
+        projectId: ProjectId.make("pr-watch-project"),
+        title: "Rearm",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const key = { host: "github.com", repository: "pingdotgg/t3code", number: 8 };
+      const url = "https://github.com/pingdotgg/t3code/pull/8";
+      const watchOf = Effect.map(
+        orchestrator.getThreadShell(threadId),
+        (thread) => thread?.pullRequests?.[0]?.watch,
+      );
+      const watch = (id: string) =>
+        orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(id),
+          threadId,
+          ...key,
+          watching: true,
+          link: { url, source: "agent" },
+        });
+      const sync = (id: string, value: ThreadPullRequestWatch) =>
+        orchestrator.dispatch({
+          type: "thread.pull-request-watch.sync",
+          commandId: CommandId.make(id),
+          threadId,
+          ...key,
+          startedAt: value.startedAt,
+          watch: value,
+        });
+
+      yield* watch("pr-rearm-start");
+      const started = yield* watchOf;
+      if (started === undefined) return assert.fail("watch did not start");
+      assert.isUndefined(started.rearmed);
+
+      // Before a pass is told, watching again changes nothing.
+      const running = { ...started, headSha: "abc123", checksPending: true };
+      yield* sync("pr-rearm-running", running);
+      yield* watch("pr-rearm-again-running");
+      assert.deepEqual(yield* watchOf, running);
+
+      const guarded = {
+        ...running,
+        passed: true,
+        passedChecks: ["Closing Keyword Guard"],
+        checksPending: false,
+      };
+      yield* sync("pr-rearm-guarded", guarded);
+      yield* watch("pr-rearm-active");
+      const active = yield* watchOf;
+      assert.isTrue(active?.rearmed);
+      assert.deepEqual(active?.passedChecks, ["Closing Keyword Guard"]);
+      // A read that started before the rearm is dropped instead of clearing it.
+      const stale = yield* sync("pr-rearm-stale", guarded).pipe(Effect.flip);
+      assert.equal(stale._tag, "OrchestratorDispatchError");
+      assert.isTrue((yield* watchOf)?.rearmed);
+
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("pr-rearm-stop"),
+        threadId,
+        ...key,
+        watching: false,
+      });
+      yield* watch("pr-rearm-ended");
+      const restarted = yield* watchOf;
+      assert.isTrue(restarted?.rearmed);
+      assert.isTrue(restarted?.passed);
     }),
   );
 

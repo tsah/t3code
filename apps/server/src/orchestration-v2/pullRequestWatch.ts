@@ -78,6 +78,15 @@ export function evaluatePullRequestWatch(
   let passed = headMoved ? false : watch.passed;
   let passedChecks = headMoved ? [] : watch.passedChecks;
   let owedChecks = headMoved ? [] : (watch.owedChecks ?? []);
+  // Fork-only: an explicit rearm owes the non-required checks running at its first read with checks.
+  const rearm = watch.rearmed === true && !headMoved;
+  if (rearm) {
+    const running = detail.checks.filter(
+      (check) =>
+        check.placeholder !== true && check.required !== true && check.status === "pending",
+    );
+    owedChecks = [...new Set([...owedChecks, ...running.map((check) => check.name)])];
+  }
   const owedBefore = owedChecks;
   let awaitingApproval = headMoved ? [] : (watch.awaitingApproval ?? []);
   let approvalAnnounced = headMoved ? false : (watch.approvalAnnounced ?? false);
@@ -178,8 +187,21 @@ export function evaluatePullRequestWatch(
               .filter((check) => check.required !== true && check.status === "pending")
               .map((check) => check.name)
           : [];
-    } else if (settled && owed.length > 0) {
-      changes.push({ kind: "checks-passed", count: checks.length, required: false });
+    } else if (
+      owed.length > 0 &&
+      awaitingApproval.length === 0 &&
+      checks.every((check) => check.status !== "pending")
+    ) {
+      // Fork-only: owed checks settle beside an advisory failure too; a mixed outcome is not a pass.
+      changes.push(
+        failed.length === 0
+          ? { kind: "checks-passed", count: checks.length, required: false }
+          : {
+              kind: "checks-finished",
+              passed: checks.filter((check) => check.status === "success").length,
+              failing: failed,
+            },
+      );
       owedChecks = [];
     } else if (gateFailed) {
       // A failed gate never sends the passed wake. A failure seen while other checks run, or a
@@ -311,6 +333,8 @@ export function evaluatePullRequestWatch(
       checksAwaitedSince,
       checksPending,
       ...(watch.until !== undefined && { until: watch.until }),
+      // Fork-only: a rearm waits for a read that shows checks, then is spent.
+      ...(rearm && checks.length === 0 && { rearmed: true }),
     },
     exhausted: commentsOnly && wakes >= PULL_REQUEST_WATCH_WAKE_LIMIT,
   };

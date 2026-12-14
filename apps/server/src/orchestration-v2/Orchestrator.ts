@@ -1027,6 +1027,12 @@ function syncedPullRequestWatch(
   return withoutChecksAnswer(watch);
 }
 
+// Fork-only: a rearm needs a start no read in flight carries, even within the same millisecond.
+const laterThan = (now: string, previous: string): string =>
+  Date.parse(now) > Date.parse(previous)
+    ? now
+    : DateTime.formatIso(DateTime.makeUnsafe(Date.parse(previous) + 1));
+
 function withUntil(
   watch: ThreadPullRequestWatch,
   until: PullRequestWatchUntil | undefined,
@@ -6105,7 +6111,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : !command.watching
                 ? undefined
                 : withUntil(
-                    existing.watch ?? {
+                    // Fork-only: watching again after a told pass rearms; the new start drops reads in flight.
+                    (existing.watch?.passed === true
+                      ? {
+                          ...existing.watch,
+                          startedAt: laterThan(startedAt, existing.watch.startedAt),
+                          rearmed: true,
+                        }
+                      : existing.watch) ?? {
                       startedAt,
                       headSha: null,
                       failedChecks: [],
@@ -6120,6 +6133,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                         passedChecks: existing.endedWatch.passedChecks,
                         conflicting: existing.endedWatch.conflicting,
                         rebaseRequired: existing.endedWatch.rebaseRequired,
+                        ...(existing.endedWatch.passed && { rearmed: true }), // Fork-only
                       }),
                       awaitingBaseline: existing.endedWatch
                         ? existing.endedWatch.awaitingBaseline

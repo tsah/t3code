@@ -545,6 +545,96 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(green.next, botDone, noRemarks).changes, []);
   });
 
+  // Fork-only regression: owed checks never settled beside an older advisory failure
+  it("owed checks settle beside an unchanged advisory failure, never as all passed", () => {
+    const gate = { ...check("gate", "success"), required: true };
+    const advisory = check("advisory", "failure");
+    const first = evaluatePullRequestWatch(
+      watch(),
+      detail({ checks: [gate, advisory, check("tests", "pending")] }),
+      noRemarks,
+    );
+    assert.deepEqual(first.next.owedChecks, ["tests"]);
+
+    const green = detail({ checks: [gate, advisory, check("tests", "success")] });
+    const passing = evaluatePullRequestWatch(first.next, green, noRemarks);
+    assert.deepEqual(passing.changes, [
+      { kind: "checks-finished", passed: 2, failing: [advisory] },
+    ]);
+    assert.deepEqual(passing.next.owedChecks, []);
+    assert.deepEqual(evaluatePullRequestWatch(passing.next, green, noRemarks).changes, []);
+
+    const red = detail({ checks: [gate, advisory, check("tests", "failure")] });
+    const failing = evaluatePullRequestWatch(first.next, red, noRemarks);
+    assert.deepEqual(
+      failing.changes.map((change) => change.kind),
+      ["checks-failed", "checks-finished"],
+    );
+    assert.deepEqual(evaluatePullRequestWatch(failing.next, red, noRemarks).changes, []);
+  });
+
+  // Fork-only regression: an explicit rearm after an early guard pass owes the running checks
+  it("an explicit rearm owes the checks running at its first read, once", () => {
+    const guard = { ...check("Closing Keyword Guard", "success"), required: true };
+    const told = evaluatePullRequestWatch(watch(), detail({ checks: [guard] }), noRemarks);
+    assert.deepEqual(told.changes, [{ kind: "checks-passed", count: 1, required: true }]);
+
+    // Without a rearm, CI registering after the pass is advisory churn and stays silent.
+    const running = detail({ checks: [guard, check("tests", "pending")] });
+    const churn = evaluatePullRequestWatch(told.next, running, noRemarks);
+    assert.deepEqual(churn.changes, []);
+    const done = detail({ checks: [guard, check("tests", "success")] });
+    assert.deepEqual(evaluatePullRequestWatch(churn.next, done, noRemarks).changes, []);
+
+    const rearmed = evaluatePullRequestWatch({ ...churn.next, rearmed: true }, running, noRemarks);
+    assert.deepEqual(rearmed.changes, []);
+    assert.deepEqual(rearmed.next.owedChecks, ["tests"]);
+    assert.isUndefined(rearmed.next.rearmed);
+    const settled = evaluatePullRequestWatch(rearmed.next, done, noRemarks);
+    assert.deepEqual(settled.changes, [{ kind: "checks-passed", count: 2, required: false }]);
+    assert.deepEqual(evaluatePullRequestWatch(settled.next, done, noRemarks).changes, []);
+
+    // An advisory failure that is still failing at the rearm keeps a mixed outcome from passing.
+    const stale = check("advisory", "failure");
+    const mixed = evaluatePullRequestWatch(
+      { ...churn.next, failedChecks: ["advisory"], rearmed: true },
+      detail({ checks: [guard, stale, check("tests", "pending")] }),
+      noRemarks,
+    );
+    assert.deepEqual(mixed.changes, []);
+    const finished = evaluatePullRequestWatch(
+      mixed.next,
+      detail({ checks: [guard, stale, check("tests", "success")] }),
+      noRemarks,
+    );
+    assert.deepEqual(finished.changes, [{ kind: "checks-finished", passed: 2, failing: [stale] }]);
+  });
+
+  // Fork-only: the gap. CI that has not registered at the rearm read is not owed.
+  it("a rearm waits for a read with checks, and owes nothing when none are running", () => {
+    const guard = { ...check("Closing Keyword Guard", "success"), required: true };
+    const told = evaluatePullRequestWatch(watch(), detail({ checks: [guard] }), noRemarks);
+    const empty = evaluatePullRequestWatch(
+      { ...told.next, rearmed: true },
+      detail({ checks: [] }),
+      noRemarks,
+    );
+    assert.isTrue(empty.next.rearmed);
+    const quiet = evaluatePullRequestWatch(empty.next, detail({ checks: [guard] }), noRemarks);
+    assert.isUndefined(quiet.next.rearmed);
+    assert.deepEqual(quiet.next.owedChecks, []);
+    const late = detail({ checks: [guard, check("tests", "success")] });
+    assert.deepEqual(evaluatePullRequestWatch(quiet.next, late, noRemarks).changes, []);
+    // A push drops the rearm: the new head is read like any other.
+    const pushed = evaluatePullRequestWatch(
+      { ...told.next, headSha: "old", rearmed: true },
+      detail({ headSha: "new", checks: [guard, check("tests", "pending")] }),
+      noRemarks,
+    );
+    assert.isUndefined(pushed.next.rearmed);
+    assert.deepEqual(pushed.next.owedChecks, ["tests"]);
+  });
+
   // regression: #30530 a failure told while other checks ran left the agent waiting for them forever
   it.each([true])(
     "wakes once when the other checks finish after one failed (required: %s)",
