@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
+import { discussionIdle } from "./ForkInbox.ts";
 import { type ForkInboxInputError, ForkInboxStore } from "./ForkInboxStore.ts";
 import { historyBound, isoAt } from "./inboxLogic.ts";
 
@@ -238,9 +239,15 @@ export const layer = McpToolAccess.toLayer(ForkInboxToolkit, {
       const answerTarget = input.answerTo === undefined ? source : input.answerTo;
       const answerToThreadId = answerTarget === null ? null : yield* existingThread(answerTarget);
       const inbox = yield* store;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
       const { postedFrom: _postedFrom, ...post } = input;
       const item = yield* inbox
-        .post({ post, sourceThreadId: source, answerToThreadId })
+        .post({
+          post,
+          sourceThreadId: source,
+          answerToThreadId,
+          discussionIdle: (closed, nowMs) => discussionIdle(threads, closed, nowMs),
+        })
         .pipe(Effect.mapError(fromStore));
       // A closed card back means one the user closed on this subject blocked the post.
       return item.status === "open"

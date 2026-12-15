@@ -240,6 +240,62 @@ export const blocksPost = (closed: ForkInboxItem, fresh: ForkInboxItem, nowMs: n
   (fresh.subjectVersion === null || fresh.subjectVersion === closed.subjectVersion) &&
   sameSubject(closed, fresh);
 
+/** How long the answer thread must be quiet before a question discussed there may come back. */
+const DISCUSSION_IDLE_MS = 60 * 60 * 1000;
+
+// Narrow on purpose: a miss costs one more card, a false match hides an open question for days.
+const STOP_REQUESTS = [
+  /\b(?:stop|quit)\s+(?:\w+\s+){0,2}?(?:(?:re)?posting|sending|asking|pinging|reminding|notifying|cards?|notices?|notifications?)\b/i,
+  /\b(?:don['’]?t|do not|never)\s+(?:ever\s+)?(?:ask|ping|remind|notify|send)\s+me\b(?![^.!?\n]*\b(?:yet|until|before|unless)\b)/i,
+  /\b(?:don['’]?t|do not|never)\s+(?:ever\s+)?(?:(?:re)?post|send|make|create)\s+(?:\w+\s+){0,3}?(?:cards?|notices?|notifications?|again)\b(?![^.!?\n]*\b(?:yet|until|before|unless)\b)/i,
+  /\bno more\s+(?:\w+\s+){0,3}?(?:cards?|notices?|notifications?|reminders?)\b/i,
+  /(?:\bnot|n['’]t|\bnever) have been (?:a |an |in )?(?:the )?(?:card|notice|inbox)\b/i,
+  /\bsuppress\s+(?:\w+\s+){0,3}?(?:cards?|notices?|notifications?)\b/i,
+];
+
+/** Whether a comment asks for no more cards. Quoted lines are the card's words, not the user's. */
+const asksToStop = (comment: string): boolean => {
+  const own = comment.replace(/^\s*>.*$/gm, "");
+  return STOP_REQUESTS.some((pattern) => pattern.test(own));
+};
+
+/**
+ * What a card the user closed means for a repost. A comment with no option leaves the question
+ * open: it may return at once, or after the discussion if the user chose to talk in the thread.
+ */
+export const repostRule = (closed: ForkInboxItem): "blocked" | "allowed" | "after-discussion" => {
+  const resolution = closed.resolution;
+  if (
+    closed.status !== "answered" ||
+    resolution === null ||
+    resolution.optionId !== null ||
+    resolution.comment === null ||
+    asksToStop(resolution.comment)
+  ) {
+    return "blocked";
+  }
+  return resolution.replyIn === "card" ? "allowed" : "after-discussion";
+};
+
+/**
+ * Whether a thread went `DISCUSSION_IDLE_MS` without a run after the user's last word. The
+ * reposting agent is usually this thread in a new run, so a quiet hour that has ended counts.
+ */
+export const discussionWentIdle = (input: {
+  readonly lastWordMs: number;
+  readonly runs: ReadonlyArray<{ readonly fromMs: number; readonly toMs: number | null }>;
+  readonly nowMs: number;
+}): boolean => {
+  let quietFrom = input.lastWordMs;
+  for (const run of input.runs.toSorted((a, b) => a.fromMs - b.fromMs)) {
+    const to = run.toMs ?? input.nowMs;
+    if (to <= quietFrom) continue;
+    if (run.fromMs - quietFrom >= DISCUSSION_IDLE_MS) return true;
+    quietFrom = to;
+  }
+  return input.nowMs - quietFrom >= DISCUSSION_IDLE_MS;
+};
+
 /** A new card from a post. `answerTo` is already resolved to a thread or null. */
 export const cardFromPost = (input: {
   readonly id: string;

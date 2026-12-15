@@ -257,7 +257,7 @@ const postCommand = Command.make("post", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Post a card to the user's Inbox. Prints its id (or the card, with --json). If the user closed a card of the same category and subject in the last 7 days, nothing is posted: prints that card's id, says so on stderr, and exits 0 (--json adds \"suppressed\": true).",
+    "Post a card to the user's Inbox. Prints its id (or the card, with --json). If the user closed a card of the same category and subject in the last 7 days, nothing is posted: prints that card's id, says so on stderr, and exits 0 (--json adds \"suppressed\": true). After a comment with no option picked, the card can be posted again: at once if the reply was asked for on a card, else once the thread has been quiet for an hour.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {

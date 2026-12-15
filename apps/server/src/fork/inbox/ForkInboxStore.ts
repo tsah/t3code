@@ -32,6 +32,7 @@ import {
   isExpired,
   isoAt,
   repostOnto,
+  repostRule,
   sameSubject,
   SUBJECT_BLOCK_MS,
 } from "./inboxLogic.ts";
@@ -77,6 +78,8 @@ export class ForkInboxStore extends Context.Service<
       readonly post: ForkInboxPostInput;
       readonly sourceThreadId: ThreadId | null;
       readonly answerToThreadId: ThreadId | null;
+      /** Whether the talk the user took to a thread is over. Without it, the card stays blocked. */
+      readonly discussionIdle?: (closed: ForkInboxItem, nowMs: number) => Effect.Effect<boolean>;
     }) => Effect.Effect<ForkInboxItem, StoreError | InputError>;
     readonly update: (
       input: ForkInboxUpdateInput,
@@ -314,10 +317,19 @@ const make = Effect.gen(function* () {
             if (open !== undefined) {
               item = repostOnto(open, fresh, at);
             } else {
-              const blocking = (yield* closedSince(isoAt(nowMs - SUBJECT_BLOCK_MS))).find(
+              const matches = (yield* closedSince(isoAt(nowMs - SUBJECT_BLOCK_MS))).filter(
                 (candidate) => blocksPost(candidate, fresh, nowMs),
               );
-              if (blocking !== undefined) return blocking;
+              // The user's latest word on the subject decides.
+              const latest = matches[0];
+              if (latest !== undefined) {
+                const rule = repostRule(latest);
+                const blocked =
+                  rule === "after-discussion"
+                    ? !(yield* input.discussionIdle?.(latest, nowMs) ?? Effect.succeed(false))
+                    : rule === "blocked";
+                if (blocked) return latest;
+              }
             }
           }
           yield* write(item);

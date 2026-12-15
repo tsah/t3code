@@ -23,6 +23,7 @@ import {
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -40,6 +41,7 @@ import {
   safeComment,
   cardThreads,
   compareEntries,
+  discussionWentIdle,
   dismissalNotice,
   isoAt,
   isThreadDone,
@@ -134,6 +136,38 @@ const commentDestination = Effect.fn("ForkInbox.commentDestination")(function* (
     "No active thread could receive this comment. Check your Inbox comment destination.",
   );
 });
+
+/**
+ * Whether the thread the user commented in has gone quiet since their last word there. A thread
+ * this environment cannot see counts as quiet once the comment is old enough.
+ */
+export const discussionIdle = Effect.fn("ForkInbox.discussionIdle")(
+  function* (
+    threads: Pick<
+      ThreadManagementService.ThreadManagementService["Service"],
+      "getThreadShell" | "getThreadRecords"
+    >,
+    item: ForkInboxItem,
+    nowMs: number,
+  ) {
+    if (item.resolution === null) return false;
+    const commentedMs = Date.parse(item.resolution.resolvedAt);
+    const threadId = item.resolution.deliveredTo?.threadId ?? item.answerToThreadId;
+    const shell = threadId === null ? null : yield* threads.getThreadShell(threadId);
+    if (shell === null) return discussionWentIdle({ lastWordMs: commentedMs, runs: [], nowMs });
+    const { runs } = yield* threads.getThreadRecords(shell.id, ["runs"]);
+    const spokeAt = shell.latestUserAuthoredMessageAt ?? null;
+    return discussionWentIdle({
+      lastWordMs: Math.max(commentedMs, spokeAt === null ? 0 : DateTime.toEpochMillis(spokeAt)),
+      runs: runs.map((run) => ({
+        fromMs: DateTime.toEpochMillis(run.requestedAt),
+        toMs: run.completedAt === null ? null : DateTime.toEpochMillis(run.completedAt),
+      })),
+      nowMs,
+    });
+  },
+  Effect.orElseSucceed(() => false),
+);
 
 /** The project whose later threads a recorded answer is for: the one its thread works in. */
 const recordFor = Effect.fn("ForkInbox.recordFor")(function* (item: ForkInboxItem) {

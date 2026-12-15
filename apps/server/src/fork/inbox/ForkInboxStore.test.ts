@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, type ForkInboxItem, ProjectId, ThreadId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -10,7 +11,7 @@ import * as ThreadManagementService from "../../orchestration-v2/ThreadManagemen
 import { PeerMcpClient } from "../../peer/PeerMcpClient.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ForkChildBatch from "../ForkChildBatch.ts";
-import { answerLocal, closeCardsOfDoneThreads } from "./ForkInbox.ts";
+import { answerLocal, closeCardsOfDoneThreads, discussionIdle } from "./ForkInbox.ts";
 import { ForkInboxStore, layer as storeLayer } from "./ForkInboxStore.ts";
 
 const worker = ThreadId.make("thread:worker");
@@ -582,6 +583,70 @@ it.effect("a card the user closed blocks its subject for 7 days, unless the vers
     expect([first.id, newer.id]).not.toContain(later.id);
   }).pipe(Effect.provide(freshStore())),
 );
+
+it.effect("a comment without an option lets the question return, by where the reply goes", () => {
+  const minute = 60_000;
+  const start = DateTime.makeUnsafe(0);
+  // The answer to the comment ends after 5 minutes; a later wake starts the reposting run.
+  const runs = [{ requestedAt: start, completedAt: DateTime.makeUnsafe(5 * minute) }] as Array<{
+    requestedAt: DateTime.Utc;
+    completedAt: DateTime.Utc | null;
+  }>;
+  const threads = {
+    getThreadShell: () => Effect.succeed({ id: worker, latestUserAuthoredMessageAt: start }),
+    getThreadRecords: () => Effect.succeed({ runs }),
+  } as unknown as Parameters<typeof discussionIdle>[0];
+  return Effect.gen(function* () {
+    const store = yield* ForkInboxStore;
+    const post = (key: string) =>
+      store.post({
+        post: { ...decision, subjects: [key] },
+        sourceThreadId: worker,
+        answerToThreadId: worker,
+        discussionIdle: (closed, nowMs) => discussionIdle(threads, closed, nowMs),
+      });
+    const answered = Effect.fn(function* (
+      key: string,
+      answer: Partial<NonNullable<ForkInboxItem["resolution"]>>,
+      status: "answered" | "dismissed" = "answered",
+    ) {
+      const card = yield* post(key);
+      yield* store.close({
+        id: card.id,
+        status,
+        resolution: {
+          optionId: null,
+          optionLabel: null,
+          comment: null,
+          by: "user",
+          resolvedAt: "1970-01-01T00:00:00.000Z",
+          delivery: "sent",
+          replyIn: null,
+          closedBy: "user",
+          dismissReason: null,
+          dismissNote: null,
+          ...answer,
+        },
+      });
+    });
+    const reposts = (key: string) => Effect.map(post(key), (item) => item.status === "open");
+    yield* answered("picked", { optionId: "merge", comment: "Go", replyIn: "card" });
+    yield* answered("dismissed", {}, "dismissed");
+    yield* answered("stop", { comment: "Stop posting this card.", replyIn: "card" });
+    yield* answered("rework", { comment: "Split it first.", replyIn: "card" });
+    yield* answered("talk", { comment: "Help me review.", replyIn: "thread" });
+
+    expect(yield* reposts("rework")).toBe(true);
+    expect(yield* reposts("talk")).toBe(false);
+    yield* TestClock.adjust("64 minutes");
+    expect(yield* reposts("talk")).toBe(false);
+    yield* TestClock.adjust("1 minute");
+    runs.push({ requestedAt: DateTime.makeUnsafe(65 * minute), completedAt: null });
+    yield* TestClock.adjust("1 minute");
+    expect(yield* reposts("talk")).toBe(true);
+    for (const key of ["picked", "dismissed", "stop"]) expect(yield* reposts(key)).toBe(false);
+  }).pipe(Effect.provide(freshStore()));
+});
 
 it.effect("a card its poster closed blocks nothing", () =>
   Effect.gen(function* () {

@@ -125,6 +125,12 @@ When a card is posted:
 2. Else, an open card of the same category that shares a subject is updated instead (same id back, `history.updates` +1), even under another key.
 3. Else, if **you** closed a card of the same category on a shared subject (answered, skipped or dismissed it) less than 7 days ago, the post is **suppressed**: nothing is stored and nothing notifies. Cards closed by their poster, by expiry, by settling a thread or by a newer card never block.
 
+A comment without an option leaves the question open, so it does not block for 7 days:
+
+- If you asked for the reply on a new card, the question can be posted again at once.
+- If you chose to talk in the thread, it can come back once that thread has gone an hour without a run after your last message there.
+- If your comment asks to stop the cards ("stop posting this", "this should not have been a card"), it blocks like a dismissal.
+
 `--subject-version <v>` (`subjectVersion`) names the version the card is about, such as a PR's head commit. A card closed on one version does not block a post that names another; a post with no version is blocked by any.
 
 A suppressed post tells the poster: `t3_inbox_post` returns the closed card as `item` with `suppressed: true`; `t3 inbox post` prints that card's id, writes `suppressed: <id> closed <when> by the user (same subject)` to stderr and exits 0 (`--json` adds `"suppressed": true`). `t3 inbox wait` on that id reports how the card closed. A thread may read a closed card another thread posted with `t3_inbox_get`, without its sign-in details.

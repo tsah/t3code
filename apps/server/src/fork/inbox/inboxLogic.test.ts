@@ -13,12 +13,14 @@ import {
   cardFromPost,
   cardSubjects,
   compareEntries,
+  discussionWentIdle,
   historyBound,
   historyRow,
   inQuietHours,
   InboxInputError,
   isExpired,
   repostOnto,
+  repostRule,
 } from "./inboxLogic.ts";
 
 const at = "2026-12-08T10:00:00.000Z";
@@ -498,5 +500,74 @@ describe("cardSubjects", () => {
     );
     expect(reposted.subjects).toEqual([`thread:${worker}`, "ticket:ABC-1", "pr:a/b#1", "x"]);
     expect(reposted.subjectVersion).toBe("v2");
+  });
+});
+
+describe("a question the user only commented on", () => {
+  const commented = (comment: string) =>
+    repostRule({
+      status: "answered",
+      resolution: { optionId: null, comment, replyIn: "card" },
+    } as ForkInboxItem);
+
+  it.each([
+    "this should not have been a card",
+    "Don't post these again",
+    "please stop sending me notices",
+    "no more cards about this",
+  ])("%s asks to stop", (comment) => expect(commented(comment)).toBe("blocked"));
+
+  it.each([
+    "help me review. show me what I need to see",
+    "> Stop posting cards?\n\nWhy?",
+    "Do not merge; repost when it is ready",
+    "I don't understand this card",
+    "Don't ask me again until CI is green",
+  ])("%s does not ask to stop", (comment) => expect(commented(comment)).toBe("allowed"));
+
+  it("needs an hour without a run after the user's last word", () => {
+    const hour = 3_600_000;
+    const idle = (runs: Array<[number, number | null]>, now: number, lastWord = 0) =>
+      discussionWentIdle({
+        lastWordMs: lastWord * hour,
+        nowMs: now * hour,
+        runs: runs.map(([from, to]) => ({
+          fromMs: from * hour,
+          toMs: to === null ? null : to * hour,
+        })),
+      });
+    expect(idle([[0, null]], 5)).toBe(false);
+    expect(
+      idle(
+        [
+          [0, 0.5],
+          [1.4, null],
+        ],
+        5,
+      ),
+    ).toBe(false);
+    // Woken after a quiet hour, then again by something else: the talk was already over.
+    expect(
+      idle(
+        [
+          [0, 0.5],
+          [2, 2.1],
+          [2.2, null],
+        ],
+        2.3,
+      ),
+    ).toBe(true);
+    // The user spoke again after that quiet hour.
+    expect(
+      idle(
+        [
+          [0, 0.5],
+          [2, 2.1],
+          [2.2, null],
+        ],
+        2.3,
+        2,
+      ),
+    ).toBe(false);
   });
 });
