@@ -33,12 +33,14 @@ import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as PeerMcpClient from "../../peer/PeerMcpClient.ts";
 import * as PeerLinks from "../../peer/PeerLinks.ts";
+import * as ForkChildBatch from "../ForkChildBatch.ts";
 import { ForkInboxStore } from "./ForkInboxStore.ts";
 import {
   answerMessageText,
   safeComment,
   cardThreads,
   compareEntries,
+  dismissalNotice,
   isoAt,
   isThreadDone,
 } from "./inboxLogic.ts";
@@ -76,6 +78,7 @@ export interface AnswerInput {
   readonly snoozeUntil?: string | null | undefined;
   readonly dismissReason?: ForkInboxDismissReason | undefined;
   readonly dismissNote?: string | undefined;
+  readonly record?: boolean | undefined;
 }
 
 const decodeTargets = Schema.decodeOption(
@@ -132,6 +135,42 @@ const commentDestination = Effect.fn("ForkInbox.commentDestination")(function* (
   );
 });
 
+/** The project whose later threads a recorded answer is for: the one its thread works in. */
+const recordFor = Effect.fn("ForkInbox.recordFor")(function* (item: ForkInboxItem) {
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  for (const id of cardThreads(item)) {
+    const shell = yield* threads.getThreadShell(id).pipe(Effect.orElseSucceed(() => null));
+    if (shell !== null) return { projectId: shell.projectId };
+  }
+  return { projectId: null };
+});
+
+/**
+ * How to tell the card's thread not to wait for a card the user dismisses; null when nothing
+ * waits on it or the thread is done. It goes out with what
+ * launched threads report, so clearing several cards costs the thread one turn, not one each.
+ */
+const dismissalTeller = Effect.fn("ForkInbox.dismissalTeller")(function* (
+  item: ForkInboxItem,
+  input: AnswerInput,
+) {
+  const threadId = item.answerToThreadId;
+  if (item.kind === "info" || threadId === null) return null;
+  const batch = yield* Effect.serviceOption(ForkChildBatch.ForkChildBatch);
+  if (batch._tag === "None") return null;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const shell = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
+  if (shell === null || isThreadDone(shell)) return null;
+  return batch.value.enqueue({
+    id: `fork-inbox-dismiss:${item.id}`,
+    parentThreadId: threadId,
+    childThreadId: threadId,
+    childTitle: "T3 Inbox",
+    ...dismissalNotice(item, input.dismissReason ?? null, input.dismissNote?.trim() || null),
+    urgent: false,
+  });
+});
+
 /**
  * Closes a card on this environment with the user's answer and, for an answer or a skip, sends
  * it to the card's answering thread as the user's own message. If that send fails, the card
@@ -144,6 +183,15 @@ export const answerLocal = Effect.fn("ForkInbox.answerLocal")(function* (
   const store = yield* storeOrFail;
   const item = yield* store.get(input.id).pipe(Effect.orDie);
   if (item === null) return yield* refused("not_found", `No Inbox card ${input.id} here.`);
+  if (input.action === "record") {
+    const record = input.record === true ? yield* recordFor(item) : null;
+    return yield* store.setRecord({ id: item.id, record }).pipe(
+      Effect.catchTags({
+        ForkInboxInputError: (error) => Effect.fail(refused(error.reason, error.message)),
+        ForkInboxStoreError: Effect.die,
+      }),
+    );
+  }
   if (item.status !== "open") {
     return yield* refused("closed", `This card is already ${item.status}.`);
   }
@@ -181,6 +229,9 @@ export const answerLocal = Effect.fn("ForkInbox.answerLocal")(function* (
       : null;
   const threadId = destination?.threadId ?? item.answerToThreadId;
   const delivers = !dismissing && threadId !== null;
+  const tellDismissed = dismissing ? yield* dismissalTeller(item, input) : null;
+  const record =
+    input.action === "answer" && input.record === true ? yield* recordFor(item) : undefined;
   const at = isoAt(yield* Clock.currentTimeMillis);
   const closedItem = yield* store
     .close({
@@ -193,7 +244,7 @@ export const answerLocal = Effect.fn("ForkInbox.answerLocal")(function* (
         comment,
         by: "user",
         resolvedAt: at,
-        delivery: delivers ? "sent" : "none",
+        delivery: delivers || tellDismissed !== null ? "sent" : "none",
         ...(destination === null
           ? {}
           : {
@@ -206,6 +257,7 @@ export const answerLocal = Effect.fn("ForkInbox.answerLocal")(function* (
         closedBy: "user",
         dismissReason: dismissing ? (input.dismissReason ?? null) : null,
         dismissNote: dismissing && input.dismissNote?.trim() ? input.dismissNote.trim() : null,
+        ...(record === undefined ? {} : { record }),
       },
     })
     .pipe(
@@ -217,6 +269,7 @@ export const answerLocal = Effect.fn("ForkInbox.answerLocal")(function* (
         ForkInboxStoreError: Effect.die,
       }),
     );
+  if (tellDismissed !== null) yield* tellDismissed;
   if (!delivers || threadId === null) return closedItem;
 
   const threads = yield* ThreadManagementService.ThreadManagementService;
@@ -232,6 +285,7 @@ export const answerLocal = Effect.fn("ForkInbox.answerLocal")(function* (
     option,
     comment,
     replyIn: closedItem.resolution?.replyIn ?? null,
+    recorded: record !== undefined,
   });
   if (destination?.projectId === null) {
     const peer = yield* Effect.serviceOption(PeerMcpClient.PeerMcpClient);
@@ -386,6 +440,7 @@ export const answerForRpc = Effect.fn("ForkInbox.answerForRpc")(function* (
       ...(input.snoozeUntil === undefined ? {} : { snoozeUntil: input.snoozeUntil }),
       ...(input.dismissReason === undefined ? {} : { dismissReason: input.dismissReason }),
       ...(input.dismissNote === undefined ? {} : { dismissNote: input.dismissNote }),
+      ...(input.record === undefined ? {} : { record: input.record }),
     },
   }).pipe(
     Effect.mapError(() =>

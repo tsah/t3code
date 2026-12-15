@@ -3,11 +3,13 @@
  * whether a card's answer can be sent.
  */
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import type {
-  ForkInboxDismissReason,
-  ForkInboxEntry,
-  ForkInboxItem,
-  ForkInboxOption,
+import {
+  FORK_INBOX_CATEGORY_RANK,
+  type ForkInboxDismissReason,
+  type ForkInboxEntry,
+  forkInboxCategoryOf,
+  type ForkInboxItem,
+  type ForkInboxOption,
 } from "@t3tools/contracts";
 import { pageKeyFraction, type PageKey } from "../pageKeyFraction";
 
@@ -27,42 +29,77 @@ export function inboxTitle(item: ForkInboxItem): string {
 export const entryKey = (entry: ForkInboxEntry): string =>
   `${entry.environmentId}:${entry.item.id}`;
 
-/** The focused card: the one asked for if it is still listed, else the first open one. */
-export function focusedEntry(
-  entries: ReadonlyArray<ForkInboxEntry>,
-  key: string | null,
-): ForkInboxEntry | null {
-  if (key !== null) {
-    const found = entries.find((entry) => entryKey(entry) === key);
-    if (found !== undefined) return found;
-  }
-  return entries.find((entry) => entry.item.status === "open") ?? entries[0] ?? null;
+/** Something to go through on the page: a card, or a question waiting in a thread. */
+export interface InboxRow {
+  readonly key: string;
+  readonly open: boolean;
 }
 
-/** The card `step` places away among `entries`, clamped to the ends. */
+/** The focused row: the one asked for if it is still listed, else the first open one. */
+export function focusedRow<Row extends InboxRow>(
+  rows: ReadonlyArray<Row>,
+  key: string | null,
+): Row | null {
+  return rows.find((row) => row.key === key) ?? rows.find((row) => row.open) ?? rows[0] ?? null;
+}
+
+/** The row `step` places away, clamped to the ends. */
 export function stepFrom(
-  entries: ReadonlyArray<ForkInboxEntry>,
+  rows: ReadonlyArray<InboxRow>,
   key: string | null,
   step: number,
 ): string | null {
-  if (entries.length === 0) return null;
-  const current = focusedEntry(entries, key);
-  const index = current === null ? 0 : entries.indexOf(current);
-  const next = entries[Math.min(entries.length - 1, Math.max(0, index + step))];
-  return next === undefined ? null : entryKey(next);
+  const current = focusedRow(rows, key);
+  if (current === null) return null;
+  const index = rows.indexOf(current) + step;
+  return rows[Math.min(rows.length - 1, Math.max(0, index))]?.key ?? null;
 }
 
-/** After a card closes: the next open card after it, else the first open one, else null. */
-export function nextOpenAfter(
-  entries: ReadonlyArray<ForkInboxEntry>,
-  closedKey: string,
-): string | null {
-  const index = entries.findIndex((entry) => entryKey(entry) === closedKey);
-  const after = entries
-    .slice(index + 1)
-    .concat(entries.slice(0, Math.max(0, index)))
-    .find((entry) => entry.item.status === "open" && entryKey(entry) !== closedKey);
-  return after === undefined ? null : entryKey(after);
+/** After a row closes: the next open one after it, else the first open one, else null. */
+export function nextOpenAfter(rows: ReadonlyArray<InboxRow>, closedKey: string): string | null {
+  const index = rows.findIndex((row) => row.key === closedKey);
+  return (
+    [...rows.slice(index + 1), ...rows.slice(0, Math.max(0, index))].find(
+      (row) => row.open && row.key !== closedKey,
+    )?.key ?? null
+  );
+}
+
+/**
+ * The order the user is reading in, kept while anything in it is still open, so what arrives
+ * meanwhile moves nothing. Once all of it is done, the current order takes over.
+ */
+export const settledOrder = (
+  shown: ReadonlyArray<string>,
+  rows: ReadonlyArray<InboxRow>,
+): ReadonlyArray<string> =>
+  rows.length === 0 || rows.some((row) => shown.includes(row.key))
+    ? shown
+    : rows.map((row) => row.key);
+
+/** The rows in the user's order, and the ones that came since. */
+export function splitByOrder<Row extends InboxRow>(
+  shown: ReadonlyArray<string>,
+  rows: ReadonlyArray<Row>,
+): { readonly settled: ReadonlyArray<Row>; readonly fresh: ReadonlyArray<Row> } {
+  const byKey = new Map(rows.map((row) => [row.key, row]));
+  return {
+    settled: shown.flatMap((key) => byKey.get(key) ?? []),
+    fresh: rows.filter((row) => !shown.includes(row.key)),
+  };
+}
+
+/** Where questions asked inside threads go: an agent is stopped on them, so before decisions. */
+export function withQuestions<Row extends InboxRow>(
+  cards: ReadonlyArray<Row & { readonly entry: ForkInboxEntry }>,
+  questions: ReadonlyArray<Row>,
+): ReadonlyArray<Row> {
+  const at = cards.findIndex(
+    ({ entry }) =>
+      FORK_INBOX_CATEGORY_RANK[forkInboxCategoryOf(entry.item)] >= FORK_INBOX_CATEGORY_RANK.design,
+  );
+  const split = at === -1 ? cards.length : at;
+  return [...cards.slice(0, split), ...questions, ...cards.slice(split)];
 }
 
 /** After a reply, follow the server's actual destination, including across machines. */
@@ -103,7 +140,9 @@ export type InboxKeyAction =
   | { readonly type: "annotate" }
   | { readonly type: "snooze" }
   | { readonly type: "openLogin" }
-  | { readonly type: "toggleList" };
+  | { readonly type: "toggleList" }
+  | { readonly type: "record" }
+  | { readonly type: "showNew" };
 
 /**
  * What a key does on the page, outside the comment box: j/k scroll the card, h/l move between
@@ -146,6 +185,10 @@ export function keyAction(input: PageKey): InboxKeyAction | null {
       return { type: "openLogin" };
     case "b":
       return { type: "toggleList" };
+    case "r":
+      return { type: "record" };
+    case "n":
+      return { type: "showNew" };
   }
   if (/^[1-9]$/.test(input.key)) return { type: "pick", index: Number(input.key) - 1 };
   return null;

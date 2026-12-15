@@ -2,7 +2,7 @@
  * Fork-only: the Inbox page. Cards from this computer's server and its linked environments,
  * reviewed one at a time from the keyboard (or by tapping, on a phone): pick an option with 1–9,
  * add a comment with c, send with Enter. An answer goes to the card's thread as the user's own
- * message. Questions agents asked inside threads are listed below, to open there.
+ * message. Questions agents asked inside threads come up among the cards.
  */
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -13,6 +13,7 @@ import {
   type ForkInboxDismissReason,
   type ForkInboxItem,
   MessageId,
+  type RuntimeRequestId,
   type ThreadId,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
@@ -30,6 +31,7 @@ import {
   HighlighterIcon,
   SquareCheckBigIcon,
   InfoIcon,
+  ListTodoIcon,
 } from "lucide-react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 
@@ -38,6 +40,7 @@ import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../../components/W
 import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
+import { Checkbox } from "../../components/ui/checkbox";
 import { Input } from "../../components/ui/input";
 import { Kbd } from "../../components/ui/kbd";
 import { SidebarInset } from "../../components/ui/sidebar";
@@ -59,6 +62,7 @@ import { AnnotateSurface } from "../annotate/AnnotateMode";
 import type { Annotation } from "../annotate/annotate.logic";
 import { discardAnnotations } from "../annotate/annotateStore";
 import { useInboxClock } from "./inboxClock";
+import { InboxQuestionCard, type QuestionDraft } from "./InboxQuestionCard";
 import { currentSubscription, deviceLabel, pushSupport, subscribe, unsubscribe } from "./inboxPush";
 import {
   forkInboxAnswer,
@@ -83,18 +87,24 @@ import {
   SNOOZE_CHOICES,
   type SnoozeChoice,
   snoozeUntil,
-  focusedEntry,
+  focusedRow,
+  type InboxRow,
   isAnswerable,
   keyAction,
   nextOpenAfter,
+  settledOrder,
+  splitByOrder,
   stepFrom,
+  withQuestions,
 } from "./inboxView";
 
 const PRESENCE_INTERVAL_MS = 20_000;
 
-function KindIcon({ kind, className }: { kind: ForkInboxItem["kind"]; className?: string }) {
-  const Icon =
-    kind === "login"
+function KindIcon({ item, className }: { item: ForkInboxItem; className?: string }) {
+  const { kind } = item;
+  const Icon = item.todo
+    ? ListTodoIcon
+    : kind === "login"
       ? KeyRoundIcon
       : kind === "decision"
         ? SquareCheckBigIcon
@@ -228,7 +238,7 @@ function CardRow({
         !open && "text-muted-foreground",
       )}
     >
-      <KindIcon kind={item.kind} className="mt-0.5" />
+      <KindIcon item={item} className="mt-0.5" />
       <span className="min-w-0 flex-1">
         <span className="block truncate">{inboxTitle(item)}</span>
         <span className="block truncate text-muted-foreground text-xs">
@@ -255,6 +265,8 @@ export function CardDetail({
   onDismiss,
   onOpenThread,
   onAnnotate,
+  recorded,
+  onRecord,
   snoozedUntil,
   snoozeMenuOpen,
   onSnooze,
@@ -280,6 +292,9 @@ export function CardDetail({
   onDismiss: () => void;
   onOpenThread: (() => void) | null;
   onAnnotate: (() => void) | null;
+  /** Whether the answer is, or will be, kept on record for the project. */
+  recorded: boolean;
+  onRecord: () => void;
   /** When the card comes back, while it is snoozed. */
   snoozedUntil: string | null;
   snoozeMenuOpen: boolean;
@@ -348,8 +363,12 @@ export function CardDetail({
                 : "outline"
             }
           >
-            <KindIcon kind={item.kind} className="size-3" />
-            {item.category === null ? kindLabel(item.kind) : categoryLabel(item.category)}
+            <KindIcon item={item} className="size-3" />
+            {item.todo
+              ? gt`Action item`
+              : item.category === null
+                ? kindLabel(item.kind)
+                : categoryLabel(item.category)}
           </Badge>
           <span>{entry.environmentLabel}</span>
           <span>{formatRelativeTimeLabel(item.createdAt)}</span>
@@ -375,6 +394,39 @@ export function CardDetail({
         <div className="min-w-0 max-w-full text-sm">
           <ChatMarkdown cwd={undefined} text={item.body} environmentId={entry.environmentId} />
         </div>
+      ) : null}
+
+      {item.todo && (item.todo.where ?? item.todo.watching) !== null ? (
+        <dl className="flex flex-col gap-2 rounded-lg border p-3 text-sm">
+          {item.todo.where !== null ? (
+            <div className="flex flex-col gap-0.5">
+              <dt className="text-muted-foreground text-xs">
+                <T>Where</T>
+              </dt>
+              <dd className="min-w-0">
+                <ChatMarkdown
+                  cwd={undefined}
+                  text={item.todo.where}
+                  environmentId={entry.environmentId}
+                />
+              </dd>
+            </div>
+          ) : null}
+          {item.todo.watching !== null ? (
+            <div className="flex flex-col gap-0.5">
+              <dt className="text-muted-foreground text-xs">
+                <T>The agent closes this card when it sees</T>
+              </dt>
+              <dd className="min-w-0">
+                <ChatMarkdown
+                  cwd={undefined}
+                  text={item.todo.watching}
+                  environmentId={entry.environmentId}
+                />
+              </dd>
+            </div>
+          ) : null}
+        </dl>
       ) : null}
 
       {item.login !== null && open ? (
@@ -463,6 +515,13 @@ export function CardDetail({
             }
             rows={3}
           />
+          {answerable && item.todo === undefined ? (
+            <label className="flex w-fit items-center gap-2 text-muted-foreground text-sm">
+              <Checkbox checked={recorded} disabled={busy} onCheckedChange={onRecord} />
+              <T>Keep this answer on record for the project</T>
+              <Kbd>r</Kbd>
+            </label>
+          ) : null}
           <div className="flex flex-wrap items-center gap-2">
             {!answerable ? (
               <Button variant="outline" disabled={busy} onClick={onDismiss}>
@@ -535,6 +594,13 @@ export function CardDetail({
             </span>
           ) : null}
           {item.resolution?.comment ? <span>{item.resolution.comment}</span> : null}
+          {item.status === "answered" && item.todo === undefined ? (
+            <label className="flex w-fit items-center gap-2 py-1">
+              <Checkbox checked={recorded} disabled={busy} onCheckedChange={onRecord} />
+              <T>On record for the project</T>
+              <Kbd>r</Kbd>
+            </label>
+          ) : null}
           {onOpenThread !== null ? (
             <div>
               <Button variant="ghost-muted" onClick={onOpenThread}>
@@ -845,15 +911,23 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
   const presenceCommand = useAtomCommand(forkInboxPresence, { reportFailure: false });
   const openThread = useOpenThread(localEnvironmentId);
   const shells = useQuietThreadShells();
-  const threadQuestions = shells.filter(
+  const asking = shells.filter((shell) => shell.archivedAt === null && shell.hasPendingUserInput);
+  // A subagent's question is answered in its own view, which the thread leads to.
+  const subagentQuestions = shells.filter(
     (shell) =>
       shell.archivedAt === null &&
-      (shell.hasPendingUserInput || shell.pendingSubagentRequest === "user_input"),
+      !shell.hasPendingUserInput &&
+      shell.pendingSubagentRequest === "user_input",
   );
 
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const [picks, setPicks] = useState<ReadonlyMap<string, string>>(new Map());
   const [comments, setComments] = useState<ReadonlyMap<string, string>>(new Map());
+  const [recordKeys, setRecordKeys] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const [questionDrafts, setQuestionDrafts] = useState<
+    ReadonlyMap<RuntimeRequestId, QuestionDraft>
+  >(new Map());
+  const [order, setOrder] = useState<ReadonlyArray<string>>([]);
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map());
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [showClosed, setShowClosed] = useState(false);
@@ -869,6 +943,7 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
   const nowMs = useInboxClock();
   const cardPaneRef = useRef<HTMLElement | null>(null);
   const commentRef = useRef<HTMLTextAreaElement | null>(null);
+  const sendQuestionRef = useRef<(() => void) | null>(null);
   const pageRef = useRef<HTMLDivElement | null>(null);
 
   const openEntries = entries.filter(
@@ -878,12 +953,43 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
     (entry) => entry.item.status === "open" && isSnoozed(entry.item, nowMs),
   );
   const closedEntries = entries.filter((entry) => entry.item.status !== "open");
-  const navigable = showClosed ? entries : openEntries;
+  const cardRow = (entry: ForkInboxEntry) => ({
+    key: entryKey(entry),
+    open: entry.item.status === "open",
+    entry,
+    shell: null,
+  });
+  type Row = InboxRow &
+    (
+      | { readonly entry: ForkInboxEntry; readonly shell: null }
+      | { readonly entry: null; readonly shell: (typeof shells)[number] }
+    );
+  const openRows = withQuestions<Row>(
+    openEntries.map(cardRow),
+    asking.map((shell) => ({
+      key: `question:${shell.environmentId}:${shell.id}`,
+      open: true,
+      entry: null,
+      shell,
+    })),
+  );
+  const nextOrder = list === null ? order : settledOrder(order, openRows);
+  if (nextOrder !== order) setOrder(nextOrder);
+  const { settled, fresh } = splitByOrder(nextOrder, openRows);
+  const navigable = showClosed ? [...settled, ...closedEntries.map(cardRow)] : settled;
   // A snoozed card shows only when picked from its list; h/l move among the others.
-  const focused =
-    snoozedEntries.find((entry) => entryKey(entry) === focusKey) ??
-    focusedEntry(navigable, focusKey);
-  const focusedKey = focused === null ? null : entryKey(focused);
+  const focusedRowNow =
+    snoozedEntries.map(cardRow).find((row) => row.key === focusKey) ??
+    focusedRow(navigable, focusKey);
+  const focusedKey = focusedRowNow?.key ?? null;
+  const focused = focusedRowNow?.entry ?? null;
+  const focusedQuestion = focusedRowNow?.shell ?? null;
+  const showNew = () => {
+    // The card being read stays in view while the order catches up.
+    setFocusKey(focusedKey);
+    setOrder(openRows.map((row) => row.key));
+    pageRef.current?.focus();
+  };
   const annotating =
     annotatingKey === null
       ? null
@@ -944,6 +1050,7 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
         ...(action === "answer" && comment.trim() !== ""
           ? { replyIn: options.openThread === true ? "thread" : "card" }
           : {}),
+        ...(action === "answer" && recordKeys.get(key) === true ? { record: true } : {}),
         ...(action === "dismiss" && options.dismissReason
           ? { dismissReason: options.dismissReason }
           : {}),
@@ -954,9 +1061,10 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
     });
     setBusyKey(null);
     if (result._tag === "Success") {
-      setFocusKey(nextOpenAfter(openEntries, key));
+      setFocusKey(nextOpenAfter(settled, key));
       setPicks((current) => setIn(current, key, undefined));
       setComments((current) => setIn(current, key, undefined));
+      setRecordKeys((current) => setIn(current, key, undefined));
       if (options.annotations !== undefined) discardAnnotations(annotateDraftKey(entry));
       const destination = result.value.item.resolution?.deliveredTo;
       if (options.openThread === true && destination) {
@@ -977,6 +1085,31 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
       setIn(current, key, current.get(key) === optionId ? undefined : optionId),
     );
 
+  const isRecorded = (entry: ForkInboxEntry) =>
+    recordKeys.get(entryKey(entry)) ?? entry.item.resolution?.record !== undefined;
+
+  /** Keeps the answer on record: with the answer on an open card, at once on an answered one. */
+  const toggleRecord = async (entry: ForkInboxEntry) => {
+    const key = entryKey(entry);
+    const record = !isRecorded(entry);
+    setRecordKeys((current) => setIn(current, key, record));
+    if (entry.item.status === "open") return;
+    setBusyKey(key);
+    setErrors((current) => setIn(current, key, undefined));
+    const result = await answerCommand({
+      environmentId: localEnvironmentId,
+      input: { environmentId: entry.environmentId, id: entry.item.id, action: "record", record },
+    });
+    setBusyKey(null);
+    if (result._tag === "Failure") {
+      setRecordKeys((current) => setIn(current, key, undefined));
+      setErrors((current) =>
+        setIn(current, key, formatEnvironmentQueryError(result.cause, resolve)),
+      );
+    }
+    appAtomRegistry.refresh(forkInboxList({ environmentId: localEnvironmentId, input: {} }));
+  };
+
   /** Snoozes a card until `until`, or wakes it with null. */
   const snooze = async (entry: ForkInboxEntry, until: Date | null) => {
     const key = entryKey(entry);
@@ -994,7 +1127,8 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
     });
     setBusyKey(null);
     if (result._tag === "Success") {
-      setFocusKey(until === null ? key : nextOpenAfter(openEntries, key));
+      setFocusKey(until === null ? key : nextOpenAfter(settled, key));
+      if (until === null) setOrder((current) => [...current.filter((id) => id !== key), key]);
       pageRef.current?.focus();
     } else {
       setErrors((current) =>
@@ -1116,6 +1250,25 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
       setFocusKey(stepFrom(navigable, focusKey, action.step));
       return;
     }
+    if (action.type === "showNew") {
+      event.preventDefault();
+      if (fresh.length > 0) showNew();
+      return;
+    }
+    if (focusedQuestion !== null) {
+      // The question panel takes the digits itself.
+      if (action.type === "comment") {
+        event.preventDefault();
+        commentRef.current?.focus();
+      } else if (action.type === "send" && !target.closest("a, button:not([aria-pressed])")) {
+        event.preventDefault();
+        sendQuestionRef.current?.();
+      } else if (action.type === "openThread") {
+        event.preventDefault();
+        openThread(focusedQuestion.environmentId, focusedQuestion.id);
+      }
+      return;
+    }
     if (focused === null) return;
     const key = entryKey(focused);
     switch (action.type) {
@@ -1147,6 +1300,12 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
         if (!canAnnotate(focused.item)) return;
         event.preventDefault();
         setAnnotatingKey(key);
+        return;
+      case "record":
+        if (focused.item.todo !== undefined) return;
+        if (!isAnswerable(focused.item) && focused.item.status !== "answered") return;
+        event.preventDefault();
+        void toggleRecord(focused);
         return;
       case "skip":
         if (!isAnswerable(focused.item)) return;
@@ -1195,7 +1354,7 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
             </WorkspaceBreadcrumbItem>
           </WorkspaceBreadcrumb>
           <span className="text-muted-foreground text-xs">
-            {gt`${{ open: openEntries.length }} open`}
+            {gt`${{ open: openRows.length }} open`}
           </span>
           <Button
             variant={listOpen ? "secondary" : "ghost-muted"}
@@ -1229,7 +1388,36 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
                   {gt`Could not reach: ${{ machines: unreachable.join(", ") }}`}
                 </p>
               ) : null}
-              {focused === null ? (
+              {fresh.length > 0 ? (
+                <Button variant="outline" size="sm" className="self-center" onClick={showNew}>
+                  {gt`Show ${{ count: fresh.length }} new`}
+                  <Kbd>n</Kbd>
+                </Button>
+              ) : null}
+              {focusedRowNow?.open === true &&
+              settled.length > 1 &&
+              settled.includes(focusedRowNow) ? (
+                <p className="text-muted-foreground text-xs">
+                  {gt`${{ position: settled.indexOf(focusedRowNow) + 1 }} of ${{ total: settled.length }} open`}
+                </p>
+              ) : null}
+              {focusedQuestion !== null ? (
+                <InboxQuestionCard
+                  key={focusedKey}
+                  shell={focusedQuestion}
+                  drafts={questionDrafts}
+                  onDraft={(requestId, draft) =>
+                    setQuestionDrafts((current) => new Map(current).set(requestId, draft))
+                  }
+                  commentRef={commentRef}
+                  sendRef={sendQuestionRef}
+                  onDone={() => {
+                    if (focusedKey !== null) setFocusKey(nextOpenAfter(settled, focusedKey));
+                    pageRef.current?.focus();
+                  }}
+                  onOpenThread={() => openThread(focusedQuestion.environmentId, focusedQuestion.id)}
+                />
+              ) : focused === null ? (
                 <div className="flex flex-col items-center gap-2 py-16 text-center text-muted-foreground">
                   <InboxIcon className="size-8" />
                   <p>
@@ -1238,11 +1426,6 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
                 </div>
               ) : (
                 <>
-                  {focused.item.status === "open" && openEntries.length > 1 ? (
-                    <p className="text-muted-foreground text-xs">
-                      {gt`${{ position: openEntries.indexOf(focused) + 1 }} of ${{ total: openEntries.length }} open`}
-                    </p>
-                  ) : null}
                   <CardDetail
                     key={focusedKey}
                     entry={focused}
@@ -1268,6 +1451,8 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
                     onAnnotate={
                       canAnnotate(focused.item) ? () => setAnnotatingKey(entryKey(focused)) : null
                     }
+                    recorded={isRecorded(focused)}
+                    onRecord={() => void toggleRecord(focused)}
                     snoozedUntil={isSnoozed(focused.item, nowMs) ? focused.item.snoozedUntil : null}
                     snoozeMenuOpen={snoozeMenuKey === entryKey(focused)}
                     onSnooze={() => toggleSnooze(focused)}
@@ -1285,8 +1470,9 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
                 <T>
                   j/k scroll · Page Up/Down page · Ctrl+U/D half page · h/l previous/next card · 1–9
                   pick · c comment · Enter send (with a comment, the reply comes in the thread,
-                  which opens) · Shift+Enter send, reply on a card · a annotate · z snooze · s skip
-                  · d dismiss · o open thread · g open login page · b card list
+                  which opens) · Shift+Enter send, reply on a card · a annotate · r keep on record ·
+                  z snooze · s skip · d dismiss · n show new · o open thread · g open login page · b
+                  card list
                 </T>
               </p>
             </div>
@@ -1296,14 +1482,31 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
             className={`${listOpen ? "flex" : "hidden"} w-full shrink-0 flex-col gap-4 border-t px-3 py-4 md:w-72 md:overflow-y-auto md:border-t-0 md:border-l`}
           >
             <nav className="flex flex-col gap-0.5">
-              {openEntries.map((entry) => (
-                <CardRow
-                  key={entryKey(entry)}
-                  entry={entry}
-                  focused={entryKey(entry) === focusedKey}
-                  onFocus={() => setFocusKey(entryKey(entry))}
-                />
-              ))}
+              {settled.map((row) =>
+                row.shell === null ? (
+                  <CardRow
+                    key={row.key}
+                    entry={row.entry}
+                    focused={row.key === focusedKey}
+                    onFocus={() => setFocusKey(row.key)}
+                  />
+                ) : (
+                  <button
+                    key={row.key}
+                    type="button"
+                    className={cn(
+                      "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-sm",
+                      row.key === focusedKey
+                        ? "bg-accent outline outline-1 outline-ring/50"
+                        : "hover:bg-accent/50",
+                    )}
+                    onClick={() => setFocusKey(row.key)}
+                  >
+                    <MessageCircleQuestionIcon className="mt-0.5 size-4 shrink-0" />
+                    <span className="min-w-0 flex-1 truncate">{row.shell.title}</span>
+                  </button>
+                ),
+              )}
             </nav>
             {snoozedEntries.length > 0 ? (
               <div className="flex flex-col gap-0.5">
@@ -1343,12 +1546,12 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
                   : null}
               </div>
             ) : null}
-            {threadQuestions.length > 0 ? (
+            {subagentQuestions.length > 0 ? (
               <div className="flex flex-col gap-0.5">
                 <h3 className="px-2 text-muted-foreground text-xs">
-                  <T>Questions waiting in threads</T>
+                  <T>Questions from subagents</T>
                 </h3>
-                {threadQuestions.map((shell) => (
+                {subagentQuestions.map((shell) => (
                   <button
                     key={`${shell.environmentId}:${shell.id}`}
                     type="button"

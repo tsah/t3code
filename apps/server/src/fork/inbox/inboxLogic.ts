@@ -9,7 +9,9 @@ import {
   FORK_INBOX_CATEGORY_RANK,
   forkInboxClosedByOf,
   FORK_INBOX_STRUCTURED_CATEGORIES,
+  FORK_INBOX_TODO_OPTIONS,
   forkInboxCategoryOf,
+  type ForkInboxDismissReason,
   type ForkInboxEntry,
   type ForkInboxItem,
   type ForkInboxOption,
@@ -247,7 +249,12 @@ export const cardFromPost = (input: {
   readonly now: string;
 }): ForkInboxItem => {
   const { post } = input;
-  const options = normalizeOptions(post.options);
+  if (post.todo !== undefined && (post.kind !== "decision" || post.options?.length)) {
+    throw new InboxInputError({
+      message: "An action item (todo) has kind decision and no options: its answers are fixed.",
+    });
+  }
+  const options = post.todo ? FORK_INBOX_TODO_OPTIONS : normalizeOptions(post.options);
   const recommendation = post.recommendation ?? null;
   checkRecommendation(recommendation, options);
   const expiresAt = post.expiresAt ?? null;
@@ -275,6 +282,14 @@ export const cardFromPost = (input: {
     recommendation,
     links: post.links ?? [],
     login: post.login ?? null,
+    ...(post.todo === undefined
+      ? {}
+      : {
+          todo: {
+            where: post.todo.where?.trim() || null,
+            watching: post.todo.watching?.trim() || null,
+          },
+        }),
     sourceThreadId: input.sourceThreadId,
     answerToThreadId: input.answerToThreadId,
     dedupeKey: post.dedupeKey ?? null,
@@ -328,6 +343,9 @@ export const applyUpdate = (
   update: ForkInboxUpdateInput,
   now: string,
 ): ForkInboxItem => {
+  if (item.todo !== undefined && update.options !== undefined) {
+    throw new InboxInputError({ message: "An action item's answers are fixed." });
+  }
   const options = update.options === undefined ? item.options : normalizeOptions(update.options);
   const recommendation =
     update.recommendation === undefined
@@ -473,6 +491,7 @@ export const answerMessageText = (input: {
   readonly option: ForkInboxOption | null;
   readonly comment: string | null;
   readonly replyIn?: ForkInboxReplyIn | null;
+  readonly recorded?: boolean;
 }): string => {
   const what =
     input.action === "skip" ? "skipped" : input.option !== null ? input.option.label : "comment";
@@ -501,9 +520,38 @@ export const answerMessageText = (input: {
   ) {
     lines.push("", ...cardContext(input.item));
   }
+  if (input.recorded === true) {
+    lines.push("", "The user kept this answer on record for the project.");
+  }
   const option = input.option === null ? "" : ` · option: ${input.option.id}`;
   lines.push("", `(Inbox card ${input.item.id}${option})`);
   return safeComment(input.item, lines.join("\n")) ?? "";
+};
+
+const DISMISS_MEANING: Readonly<Record<ForkInboxDismissReason, string>> = {
+  handled: "It is already handled.",
+  stale: "It is stale.",
+  "not-relevant": "It is not relevant.",
+  "wrong-context": "It was posted from the wrong context.",
+};
+
+/** What the waiting thread is told when the user dismisses its card without an answer. */
+export const dismissalNotice = (
+  item: ForkInboxItem,
+  reason: ForkInboxDismissReason | null,
+  note: string | null,
+): { readonly heading: string; readonly body: string } => {
+  const safe = (text: string) => safeComment(item, text) ?? "";
+  return {
+    heading: safe(`[T3 Inbox] ${item.title}: set aside (Inbox card ${item.id})`),
+    body: safe(
+      [
+        ...(reason === null ? [] : [DISMISS_MEANING[reason]]),
+        ...(note === null ? [] : [`The user's note: ${note}`]),
+        "The user gave no answer. Don't wait on it or post it again unchanged; carry on with what doesn't need it.",
+      ].join(" "),
+    ),
+  };
 };
 
 const minutesOf = (hhmm: string): number | null => {

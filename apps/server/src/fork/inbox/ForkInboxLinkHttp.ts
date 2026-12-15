@@ -70,6 +70,7 @@ const decodeAnswer = Schema.decodeUnknownOption(
     snoozeUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
     dismissReason: Schema.optional(ForkInboxDismissReason),
     dismissNote: Schema.optional(Schema.String),
+    record: Schema.optional(Schema.Boolean),
   }),
 );
 

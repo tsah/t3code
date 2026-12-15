@@ -5,11 +5,13 @@
 import {
   ForkInboxItem,
   type ForkInboxPostInput,
+  type ForkInboxRecord,
   ForkInboxPushSettings,
   type ForkInboxPushSubscription,
   type ForkInboxResolution,
   type ForkInboxStatus,
   type ForkInboxUpdateInput,
+  type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -90,6 +92,15 @@ export class ForkInboxStore extends Context.Service<
       readonly id: string;
       readonly until: string | null;
     }) => Effect.Effect<ForkInboxItem, StoreError | InputError>;
+    /** Keeps an answered card on record, or takes it off with null. */
+    readonly setRecord: (input: {
+      readonly id: string;
+      readonly record: ForkInboxRecord | null;
+    }) => Effect.Effect<ForkInboxItem, StoreError | InputError>;
+    /** The newest answers on record, of one project or (null) all. */
+    readonly records: (
+      projectId: ProjectId | null,
+    ) => Effect.Effect<ReadonlyArray<ForkInboxItem>, StoreError>;
     /** Opens a card again after its answer could not be delivered. */
     readonly reopen: (id: string) => Effect.Effect<void, StoreError>;
     readonly get: (id: string) => Effect.Effect<ForkInboxItem | null, StoreError>;
@@ -377,6 +388,43 @@ const make = Effect.gen(function* () {
       )
       .pipe(Effect.withSpan("ForkInboxStore.snooze"));
 
+  const setRecord: ForkInboxStore["Service"]["setRecord"] = (input) =>
+    writes
+      .withPermits(1)(
+        Effect.gen(function* () {
+          const item = yield* getUnlocked(input.id);
+          if (item === null) return yield* notFound(input.id);
+          if (item.status !== "answered" || item.resolution === null) {
+            return yield* invalid("Only an answered card can be kept on record.");
+          }
+          const { record: _record, ...resolution } = item.resolution;
+          const next: ForkInboxItem = {
+            ...item,
+            resolution: {
+              ...resolution,
+              ...(input.record === null ? {} : { record: input.record }),
+            },
+          };
+          yield* write(next);
+          return next;
+        }),
+      )
+      .pipe(Effect.withSpan("ForkInboxStore.setRecord"));
+
+  const records: ForkInboxStore["Service"]["records"] = Effect.fn("ForkInboxStore.records")(
+    function* (projectId) {
+      const rows = yield* sql<{ readonly data: string }>`
+        SELECT data FROM fork_inbox_items
+        WHERE status = 'answered' AND json_type(data, '$.resolution.record') = 'object'
+          AND (${projectId} IS NULL
+            OR json_extract(data, '$.resolution.record.projectId') = ${projectId})
+        ORDER BY json_extract(data, '$.resolution.resolvedAt') DESC
+        LIMIT 50
+      `.pipe(Effect.mapError(storeError));
+      return yield* rowsToItems(rows);
+    },
+  );
+
   const reopen: ForkInboxStore["Service"]["reopen"] = (id) =>
     writes.withPermits(1)(
       Effect.gen(function* () {
@@ -519,6 +567,8 @@ const make = Effect.gen(function* () {
     update,
     close,
     snooze,
+    setRecord,
+    records,
     reopen,
     get: getUnlocked,
     list,

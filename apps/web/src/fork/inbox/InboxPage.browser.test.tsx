@@ -51,6 +51,8 @@ it.each(["info", "report", "login"] as const)(
             onDismiss={dismiss}
             onOpenThread={null}
             onAnnotate={null}
+            recorded={false}
+            onRecord={noop}
             snoozedUntil={null}
             snoozeMenuOpen={false}
             onSnooze={noop}

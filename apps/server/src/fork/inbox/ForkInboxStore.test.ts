@@ -9,6 +9,7 @@ import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import { PeerMcpClient } from "../../peer/PeerMcpClient.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as ForkChildBatch from "../ForkChildBatch.ts";
 import { answerLocal, closeCardsOfDoneThreads } from "./ForkInbox.ts";
 import { ForkInboxStore, layer as storeLayer } from "./ForkInboxStore.ts";
 
@@ -235,6 +236,72 @@ it.effect(
     }).pipe(Effect.provide(Layer.merge(freshStore(), threadsLayer(sends, failSend))));
   },
 );
+
+it.effect("dismissed decisions tell their thread once, together; an info card tells nobody", () => {
+  const sends: Array<Record<string, unknown>> = [];
+  return Effect.gen(function* () {
+    const store = yield* ForkInboxStore;
+    const batch = yield* ForkChildBatch.ForkChildBatch;
+    const post = (title: string, kind: "decision" | "info" = "decision") =>
+      store.post({ post: { kind, title }, sourceThreadId: worker, answerToThreadId: worker });
+    const first = yield* post("Ship the parser?");
+    const second = yield* post("Rename the flag?");
+    const info = yield* post("Nightly build is green", "info");
+    const dismissed = yield* answerLocal({
+      id: first.id,
+      action: "dismiss",
+      dismissReason: "handled",
+      dismissNote: "did it by hand",
+    });
+    expect(dismissed.resolution?.delivery).toBe("sent");
+    yield* answerLocal({ id: second.id, action: "dismiss" });
+    expect((yield* answerLocal({ id: info.id, action: "dismiss" })).resolution?.delivery).toBe(
+      "none",
+    );
+    yield* batch.flushDue;
+    expect(sends).toEqual([]);
+
+    yield* TestClock.adjust("5 minutes");
+    yield* batch.flushDue;
+    expect(sends).toHaveLength(1);
+    const text = String(sends[0]?.text);
+    expect(text).toMatch(/^\[T3 Inbox\] Ship the parser\?: set aside/);
+    expect(text).toContain("It is already handled. The user's note: did it by hand");
+    expect(text).toContain("[T3 Inbox] Rename the flag?: set aside");
+    expect(text).not.toContain("Nightly build");
+    expect(sends[0]).not.toHaveProperty("senderThreadId");
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        freshStore(),
+        threadsLayer(sends, { value: false }),
+        ForkChildBatch.layer.pipe(Layer.provide(Layer.fresh(SqlitePersistence.layerMemory))),
+      ),
+    ),
+  );
+});
+
+it.effect("an answer kept on record is listed for its project until it is taken off", () => {
+  const sends: Array<Record<string, unknown>> = [];
+  return Effect.gen(function* () {
+    const store = yield* ForkInboxStore;
+    const post = { post: decision, sourceThreadId: worker, answerToThreadId: worker };
+    const kept = yield* store.post(post);
+    const plain = yield* store.post(post);
+    yield* answerLocal({ id: kept.id, action: "answer", optionId: "merge", record: true });
+    yield* answerLocal({ id: plain.id, action: "answer", optionId: "merge" });
+    expect(String(sends[0]?.text)).toContain("kept this answer on record");
+    const ids = (project: ProjectId | null) =>
+      Effect.map(store.records(project), (items) => items.map((item) => item.id));
+    const project = (yield* store.get(kept.id))?.resolution?.record?.projectId ?? null;
+    expect(project).not.toBeNull();
+    expect(yield* ids(project)).toEqual([kept.id]);
+    expect(yield* ids(ProjectId.make("project:other"))).toEqual([]);
+
+    yield* answerLocal({ id: kept.id, action: "record", record: false });
+    expect(yield* ids(null)).toEqual([]);
+  }).pipe(Effect.provide(Layer.merge(freshStore(), threadsLayer(sends, { value: false }))));
+});
 
 it.effect("a failed send opens the card again; a dismissal sends nothing", () => {
   const sends: Array<Record<string, unknown>> = [];

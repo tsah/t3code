@@ -6,7 +6,8 @@ One page that lists everything agents and scripts are waiting on you for: decisi
 - Answering a card sends `[T3 Inbox] <title>: <option>` (plus your comment) to the card's thread as **your** message. A fallback to a manager on another machine goes through the linked agent messaging service. For non-login cards, when that thread did not post the card itself (a manager posted it for a worker), the message also carries what the card said: area, task, risk, its text, options and links.
 - Settling, archiving or deleting a thread dismisses its open cards: cards it posted, cards whose answer goes to it, and cards that name it with `--about-thread`. Nothing is sent to the thread. Only threads on the card's own machine count; a thread from another machine never dismisses a card.
 - Open cards are listed by category: report, login, merge, alert, design call, decision, info. Within one, cards that hold up more come first, then the oldest.
-- Questions an agent asked inside a thread (AskUserQuestion) show as read-only rows under "Questions waiting in threads".
+- A question an agent asked inside a thread comes up among the cards, before design calls and decisions: pick with `1`–`9` or write your own answer, then `Enter`. The answer goes straight back to the waiting agent. A question with attachments, and one a subagent asked, is answered in its thread. Threads on linked machines show here only when this app is connected to that machine.
+- The order holds still while you read. Cards that arrive meanwhile wait behind **Show N new** (`n`); they come up by themselves once everything shown is done.
 
 ## Diagrams and code on cards
 
@@ -31,11 +32,23 @@ const result = cache.get(key) ?? (await database.lookup(key));
 
 ## Where the reply comes
 
-A comment asks the agent something, so you choose where it answers. **Reply in the thread** (`Enter`, or `⌘/Ctrl+Enter` in the comment box) opens the thread and tells the agent you will read its answer there and it should post no new card. **Reply on a card** (`Shift+Enter`) keeps you in the Inbox and tells the agent you are not following the thread: it should do what the comment asks, then post the result on a new card with the same `dedupeKey`. The message says which, and the card's `resolution.replyIn` records it (`thread`, `card`, or null for an answer without a comment), as `t3 inbox get --json` and `t3 inbox list --json` show. Every open card accepts a comment without a choice, including reports, sign-ins and info cards. Press `c` to write one. Comments go to the first active thread among the answer thread, the source and the threads the card is about. If none is available, they go to [your configured manager](./fork-agent-setup.md#route-comments-to-your-manager). Without a destination the card stays open. The app opens the actual recipient when you choose a thread reply. A failed send leaves your draft and card open. Got it, Read and Dismiss send nothing.
+A comment asks the agent something, so you choose where it answers. **Reply in the thread** (`Enter`, or `⌘/Ctrl+Enter` in the comment box) opens the thread and tells the agent you will read its answer there and it should post no new card. **Reply on a card** (`Shift+Enter`) keeps you in the Inbox and tells the agent you are not following the thread: it should do what the comment asks, then post the result on a new card with the same `dedupeKey`. The message says which, and the card's `resolution.replyIn` records it (`thread`, `card`, or null for an answer without a comment), as `t3 inbox get --json` and `t3 inbox list --json` show. Every open card accepts a comment without a choice, including reports, sign-ins and info cards. Press `c` to write one. Comments go to the first active thread among the answer thread, the source and the threads the card is about. If none is available, they go to [your configured manager](./fork-agent-setup.md#route-comments-to-your-manager). Without a destination the card stays open. The app opens the actual recipient when you choose a thread reply. A failed send leaves your draft and card open. Got it and Read send nothing. Dismissing a decision, question or sign-in tells its thread to stop waiting, see [Dismissing](#dismissing).
 
 ## Report cards
 
 A report card is a status report for you to read first, such as an orchestrator's morning report on its epics and tasks. Post it as `kind info` with `category report`. It sorts above every other card, notifies once when posted, and has a **Read** button (`d`) that closes it. Posting a report again under the same `dedupeKey` (for example `morning-<orchestrator>`) closes the old card and posts the new one, which notifies again.
+
+## Action items
+
+An action item is work only you can do: a deploy, a click in a console, a sign-in somewhere. It says where to do it and what the agent watches to see it done. Answer **Done** (`1`), or **Can't do it…** (`2`) and say why. When the agent sees the work done first, it closes the card itself.
+
+Agents post one with `todo: {where, watching}` on a `decision` card; scripts with `t3 inbox post --kind decision --todo --where <place> --watching <check>`. The answers are fixed, so `--option` is refused.
+
+## Decisions on record
+
+Tick **Keep this answer on record for the project** (`r`) before sending an answer that should hold for later work. Any thread in the same project can then read it, and agents are told to check the record before asking something it may settle. The option the agent recommends is marked **(recommended)**.
+
+Untick it on the card under **Closed today** to take it off the record. `t3 inbox decisions` lists the last 50, newest first; agents use `t3_inbox_list` with `decisions: true`.
 
 ## Merge and design cards
 
@@ -63,7 +76,9 @@ Posters give `area`, `task` and `risk` instead of a title (`--area`, `--task`, `
 | `a`                 | Annotate the card (below)                                                                             |
 | `z`                 | Snooze the card (then `1` in 3 hours, `2` tomorrow 9:00, `3` Monday 9:00); on a snoozed card, wake it |
 | `s`                 | Skip (the thread is told you skipped)                                                                 |
-| `d`                 | Dismiss any open card, including decisions (nothing is sent); asks why, see [History](#history)       |
+| `d`                 | Dismiss any open card, including decisions; asks why, see [Dismissing](#dismissing)                   |
+| `r`                 | Keep the answer on record for the project                                                             |
+| `n`                 | Show cards that arrived since                                                                         |
 | `o`                 | Open the card's thread                                                                                |
 | `g`                 | Open a login card's approval page                                                                     |
 | `b`                 | Show or hide the card list (on the right; hidden when the page opens)                                 |
@@ -85,9 +100,13 @@ Cards are never deleted. `t3 inbox history` lists every card on this machine, an
   - `answeredAfterSeconds`: from posting to closing; null while open.
   - `matchedRecommendation`: whether the option you picked was the one recommended; null without both.
 
+## Dismissing
+
+Dismissing a decision, question or sign-in tells the thread its answer would go to: the card is set aside, with your reason and note, so don't wait on it. Dismissals within 5 minutes go out as one message, together with [what launched threads report](./launched-thread-reports.md#batched-delivery), and wait while you are writing in that thread. Nothing is sent for info and report cards, or to a thread that is settled, archived or deleted.
+
 Dismissing a card (`d` or **Dismiss**) asks why: `1` already handled, `2` stale, `3` not relevant, `4` wrong context. Press `Enter` on **No reason** to dismiss immediately. After a reason you can type a one-line note; `Enter` dismisses. `Esc` dismisses without a reason (or, in the note, without a note), and `d` again keeps the card. Info cards (**Got it**, **Read**) close without asking.
 
-Agents read the same history with `t3_inbox_list` and `since`/`until`; a thread sees only its own cards.
+Agents read the card [history](#history) with `t3_inbox_list` and `since`/`until`; a thread sees only its own cards.
 
 ## Same subject, one card
 

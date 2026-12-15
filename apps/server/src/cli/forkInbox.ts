@@ -216,6 +216,14 @@ const postCommand = Command.make("post", {
   ),
   loginUrl: optionalString("login-url", "For a login card: the page where the user approves."),
   loginCode: optionalString("login-code", "For a login card: the code the page asks for."),
+  todo: Flag.Boolean("todo").pipe(
+    Flag.withDescription(
+      "An action item: work only the user can do. Needs --kind decision and no --option; the user answers Done or Can't do it.",
+    ),
+    Flag.withDefault(false),
+  ),
+  where: optionalString("where", "With --todo: the page, place or command to do it at."),
+  watching: optionalString("watching", "With --todo: what you check to see it done."),
   answerTo: optionalString(
     "answer-to",
     "Thread that gets the answer as the user's message; 'none' to only record it. Default: $T3CODE_THREAD_ID.",
@@ -256,6 +264,9 @@ const postCommand = Command.make("post", {
       const options = yield* Effect.forEach(flags.option, parseOption);
       const links = yield* Effect.forEach(flags.link, parseLink);
       const login = yield* loginFrom(flags.loginUrl, flags.loginCode);
+      if (!flags.todo && (Option.isSome(flags.where) || Option.isSome(flags.watching))) {
+        return yield* usage("--where and --watching go with --todo.");
+      }
       const body = yield* readBody(flags.body);
       const structured = yield* structuredArgs(flags);
       const nowMs = yield* Clock.currentTimeMillis;
@@ -280,6 +291,20 @@ const postCommand = Command.make("post", {
         }),
         ...(links.length === 0 ? {} : { links }),
         ...(login === undefined ? {} : { login }),
+        ...(flags.todo
+          ? {
+              todo: {
+                ...Option.match(flags.where, {
+                  onNone: () => ({}),
+                  onSome: (where) => ({ where }),
+                }),
+                ...Option.match(flags.watching, {
+                  onNone: () => ({}),
+                  onSome: (watching) => ({ watching }),
+                }),
+              },
+            }
+          : {}),
         // With no thread to answer, the answer is only recorded for `t3 inbox wait`.
         answerTo: answerTo === undefined ? (thread ?? null) : answerTo,
         ...Option.match(flags.dedupeKey, { onNone: () => ({}), onSome: (k) => ({ dedupeKey: k }) }),
@@ -441,6 +466,40 @@ const historyCommand = Command.make("history", {
         ),
       );
     }).pipe(reportThreadErrors),
+  ),
+);
+
+const decisionsCommand = Command.make("decisions", {
+  ...projectLocationFlags,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "The last 50 answers the user kept on record, newest first: answeredAt, title, answer, comment.",
+  ),
+  Command.withHandler((flags) =>
+    withThreadTools({ ...flags, clientLabel: "t3 inbox cli" }, (tools) =>
+      tools
+        .call("t3_inbox_list", { decisions: true }, ListResult)
+        .pipe(
+          Effect.flatMap(({ items }) =>
+            flags.json
+              ? printJson(items)
+              : Effect.forEach(
+                  items,
+                  ({ title, resolution }) =>
+                    Console.log(
+                      [
+                        resolution?.resolvedAt ?? "-",
+                        title,
+                        resolution?.optionLabel ?? "-",
+                        resolution?.comment?.replaceAll(/\s+/g, " ") ?? "",
+                      ].join("\t"),
+                    ),
+                  { discard: true },
+                ),
+          ),
+        ),
+    ).pipe(reportThreadErrors),
   ),
 );
 
@@ -626,6 +685,7 @@ export const inboxCommand = Command.make("inbox").pipe(
     getCommand,
     listCommand,
     historyCommand,
+    decisionsCommand,
     waitCommand,
     updateCommand,
     closeCommand("resolve"),

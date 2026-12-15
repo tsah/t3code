@@ -58,6 +58,22 @@ describe("cardFromPost", () => {
     expect(item.resolution).toBeNull();
   });
 
+  it("gives an action item its two answers and refuses others", () => {
+    const todo = { where: "  Cloud console  " };
+    const at = {
+      id: "ibx_1",
+      sourceThreadId: null,
+      answerToThreadId: null,
+      now: "2026-12-15T00:00:00.000Z",
+    };
+    const made = cardFromPost({ ...at, post: { kind: "decision", title: "Turn it on", todo } });
+    expect(made.options.map((option) => option.id)).toEqual(["done", "cannot"]);
+    expect(made.todo).toEqual({ where: "Cloud console", watching: null });
+    expect(() => cardFromPost({ ...at, post: { kind: "info", title: "x", todo } })).toThrow(
+      "kind decision",
+    );
+  });
+
   it("refuses a recommendation that is no option, repeated ids, and a login without its url", () => {
     const post = (extra: object) => () =>
       cardFromPost({

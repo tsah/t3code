@@ -34,6 +34,7 @@ export const answer = (input: {
   readonly snoozeUntil?: string | null | undefined;
   readonly dismissReason?: ForkInboxDismissReason | undefined;
   readonly dismissNote?: string | undefined;
+  readonly record?: boolean | undefined;
 }) => answerForRpc(input);
 
 export const pushConfig = Effect.gen(function* () {

@@ -50,7 +50,7 @@ const cardBodyHint =
 const InboxPostTool = Tool.make("t3_inbox_post", {
   ...shared,
   description:
-    "Post a card to the user's Inbox for something only the user can decide or do. kind: decision (pick an option), question, login (sign-in link and code), info (FYI). category sets its place and push: report (a status report, sorted first; a repost under its dedupeKey replaces it and pushes again), login, merge, alert push at once; design, decision push in a batch at most every 30 min; info never (default from kind). The user's pick comes back to `answerTo` (default: this thread) as the user's own message: `[T3 Inbox] <title>: <option label>`, their comment, the card's content when `answerTo` did not post it, then `(Inbox card <id> · option: <id>)`. An open card with the same `dedupeKey`, or category and a shared subject (aboutThreads, PR/Linear links, ticket keys, `subjects`), is updated instead; if the user closed one in the last 7 days, nothing is posted and that card returns with `suppressed: true`. Returns the card; check it later with t3_inbox_get.",
+    "Post a card to the user's Inbox for something only the user can decide or do. kind: decision (pick an option), question, login (sign-in link and code), info (FYI). category sets its place and push: report (a status report, sorted first; a repost under its dedupeKey replaces it and pushes again), login, merge, alert push at once; design, decision push in a batch at most every 30 min; info never (default from kind). The user's pick comes back to `answerTo` (default: this thread) as the user's own message: `[T3 Inbox] <title>: <option label>`, their comment, the card's content when `answerTo` did not post it, then `(Inbox card <id> · option: <id>)`. A dismissal comes back as `set aside`: stop waiting on it. An open card with the same `dedupeKey`, or category and a shared subject (aboutThreads, PR/Linear links, ticket keys, `subjects`), is updated instead; if the user closed one in the last 7 days, nothing is posted and that card returns with `suppressed: true`. Returns the card; check it later with t3_inbox_get.",
   parameters: Schema.Struct({
     kind: ForkInboxPostInput.fields.kind,
     category: ForkInboxPostInput.fields.category,
@@ -75,6 +75,10 @@ const InboxPostTool = Tool.make("t3_inbox_post", {
     recommendation: Schema.optional(Schema.String).annotate({ description: "An option id." }),
     links: Schema.optional(Schema.Array(ForkInboxLink)),
     login: Schema.optional(ForkInboxLogin),
+    todo: ForkInboxPostInput.fields.todo.annotate({
+      description:
+        "Work only the user can do, such as a deploy: kind decision, no options; the user answers Done or Can't do it. where: the page, place or command. watching: what you check to see it done; when it is, call t3_inbox_resolve.",
+    }),
     answerTo: Schema.optional(Schema.NullOr(ThreadId)).annotate({
       description:
         "Local answer thread. Null records choices only. Comments still reach a relevant thread.",
@@ -145,9 +149,10 @@ const InboxGetTool = Tool.make("t3_inbox_get", {
 const InboxListTool = Tool.make("t3_inbox_list", {
   ...shared,
   description:
-    "This thread's Inbox cards (posted by it or answering to it): open ones, and those closed in the last day. With since/until: every card created in that window, oldest first.",
+    "This thread's Inbox cards (posted by it or answering to it): open ones, and those closed in the last day. With since/until: every card created in that window, oldest first. With decisions: answers the user kept on record for this project, from any thread, newest first; check them before asking something they may settle.",
   parameters: Schema.Struct({
     openOnly: Schema.optional(Schema.Boolean),
+    decisions: Schema.optional(Schema.Boolean),
     since: Schema.optional(Schema.String).annotate({ description: "ISO date or date-time." }),
     until: Schema.optional(Schema.String).annotate({ description: "ISO date or date-time." }),
   }),
@@ -283,6 +288,18 @@ export const layer = McpToolAccess.toLayer(ForkInboxToolkit, {
     Effect.gen(function* () {
       const who = yield* caller;
       const inbox = yield* store;
+      if (input.decisions === true) {
+        if (who.threadId === null) {
+          return { items: yield* inbox.records(null).pipe(Effect.mapError(fromStore)) };
+        }
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        const shell = yield* threads
+          .getThreadShell(who.threadId)
+          .pipe(Effect.mapError(() => fail("orchestration_error", "Reading threads failed.")));
+        if (shell === null) return { items: [] };
+        const items = yield* inbox.records(shell.projectId).pipe(Effect.mapError(fromStore));
+        return { items: items.map((item) => shown(item, who.threadId)) };
+      }
       const bound = (raw: string | undefined, end: boolean) => {
         if (raw === undefined) return Effect.undefined;
         const iso = historyBound(raw, end);

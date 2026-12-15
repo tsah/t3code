@@ -170,6 +170,7 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 inbox get",
   "t3 inbox list",
   "t3 inbox history",
+  "t3 inbox decisions",
   "t3 inbox wait",
   "t3 inbox update",
   "t3 inbox resolve",

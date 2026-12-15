@@ -3,7 +3,13 @@ import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 
 import { EnvironmentAuthorizationError } from "./auth.ts";
-import { EnvironmentId, IsoDateTime, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  EnvironmentId,
+  IsoDateTime,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 
 /**
  * Fork-only: Inbox cards that need the user, posted by agents (`t3_inbox_*`) and scripts
@@ -113,6 +119,27 @@ export const ForkInboxLogin = Schema.Struct({
 export type ForkInboxLogin = typeof ForkInboxLogin.Type;
 
 /**
+ * Work only the user can do (a deploy, a click in someone's console). The card is an ordinary
+ * decision with the two answers below, so a linked machine on an older build still shows it.
+ */
+export const ForkInboxTodo = Schema.Struct({
+  /** Where to do it: a place, page or command. */
+  where: Schema.NullOr(Schema.String),
+  /** What the agent watches to see it done; it then closes the card itself. */
+  watching: Schema.NullOr(Schema.String),
+});
+export type ForkInboxTodo = typeof ForkInboxTodo.Type;
+
+export const FORK_INBOX_TODO_OPTIONS: ReadonlyArray<ForkInboxOption> = [
+  { id: "done", label: "Done", style: "primary", requiresComment: false },
+  { id: "cannot", label: "Can't do it…", style: "default", requiresComment: true },
+];
+
+/** An answer the user kept on record, for later threads of the project that got it. */
+export const ForkInboxRecord = Schema.Struct({ projectId: Schema.NullOr(ProjectId) });
+export type ForkInboxRecord = typeof ForkInboxRecord.Type;
+
+/**
  * Where the user wants the reply to a comment: in the card's thread, which they open and read,
  * or on a new card. Null when there was no comment to reply to.
  */
@@ -159,6 +186,7 @@ export const ForkInboxResolution = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
   dismissNote: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  record: Schema.optional(ForkInboxRecord),
 });
 export type ForkInboxResolution = typeof ForkInboxResolution.Type;
 
@@ -207,6 +235,7 @@ export const ForkInboxItem = Schema.Struct({
   recommendation: Schema.NullOr(Schema.String),
   links: Schema.Array(ForkInboxLink),
   login: Schema.NullOr(ForkInboxLogin),
+  todo: Schema.optional(ForkInboxTodo),
   /** The thread that posted it; null for a script outside any thread. */
   sourceThreadId: Schema.NullOr(ThreadId),
   /** Where the user's answer goes as the user's own message; null to only record it. */
@@ -271,6 +300,13 @@ export const ForkInboxPostInput = Schema.Struct({
   recommendation: Schema.optional(Schema.String),
   links: Schema.optional(Schema.Array(ForkInboxLink)),
   login: Schema.optional(ForkInboxLogin),
+  /** Makes a decision card an action item; the server supplies its options. */
+  todo: Schema.optional(
+    Schema.Struct({
+      where: Schema.optional(Schema.String),
+      watching: Schema.optional(Schema.String),
+    }),
+  ),
   /** Defaults to the posting thread. Must be a thread on this environment. */
   answerTo: Schema.optional(Schema.NullOr(ThreadId)),
   /** An open card with the same key is updated instead of a new one posted. */
@@ -310,7 +346,14 @@ export const ForkInboxUpdateInput = Schema.Struct({
 export type ForkInboxUpdateInput = typeof ForkInboxUpdateInput.Type;
 
 /** The user's answer from the Inbox. */
-export const ForkInboxAnswerAction = Schema.Literals(["answer", "skip", "dismiss", "snooze"]);
+export const ForkInboxAnswerAction = Schema.Literals([
+  "answer",
+  "skip",
+  "dismiss",
+  "snooze",
+  // Keeps an answered card on record, or takes it off.
+  "record",
+]);
 export type ForkInboxAnswerAction = typeof ForkInboxAnswerAction.Type;
 
 export const ForkInboxAnswerInput = Schema.Struct({
@@ -323,7 +366,9 @@ export const ForkInboxAnswerInput = Schema.Struct({
   replyIn: Schema.optional(ForkInboxReplyIn),
   /** For `snooze`: when the card comes back; null wakes it now. */
   snoozeUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
-  /** For `dismiss`: why, and an optional note. Nothing is sent to any thread. */
+  /** For `answer` and `record`: whether the answer is kept on record. */
+  record: Schema.optional(Schema.Boolean),
+  /** For `dismiss`: why, and an optional note. The answering thread is told, batched. */
   dismissReason: Schema.optional(ForkInboxDismissReason),
   dismissNote: Schema.optional(Schema.String),
 });

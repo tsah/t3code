@@ -26,6 +26,7 @@ export interface ChildEvent {
   /** Stable per event, so a repeat is recorded once. */
   readonly id: string;
   readonly parentThreadId: ThreadId;
+  /** The parent itself for an Inbox card the user dismissed. */
   readonly childThreadId: ThreadId;
   readonly childTitle: string;
   /** The event's own first line, e.g. `[T3 child idle] …`. */
@@ -47,6 +48,7 @@ export class ForkChildBatch extends Context.Service<
 
 interface EventRow {
   readonly id: string;
+  readonly parentThreadId: string;
   readonly childThreadId: string;
   readonly childTitle: string;
   readonly heading: string;
@@ -57,12 +59,23 @@ interface EventRow {
 
 const clock = (iso: string) => `${iso.slice(11, 19)} UTC`;
 
+const fromInbox = (row: EventRow) => row.childThreadId === row.parentThreadId;
+
 const batchText = (rows: ReadonlyArray<EventRow>, link: (row: EventRow) => string): string => {
   const first = rows[0]!;
   const last = rows.at(-1)!;
   const span = first.at === last.at ? clock(first.at) : `${clock(first.at)} – ${clock(last.at)}`;
   const count = rows.length === 1 ? "1 update" : `${rows.length} updates`;
-  const parts = [`[T3 child updates] ${count} from threads you launched, ${span}`];
+  if (rows.every(fromInbox)) {
+    return [
+      ...rows.flatMap((row) => [row.heading, row.body.trim(), ""]),
+      "(Sent by T3 Code for cards the user dismissed. No reply is needed.)",
+    ].join("\n");
+  }
+  const from = rows.some(fromInbox)
+    ? "threads you launched and your Inbox cards"
+    : "threads you launched";
+  const parts = [`[T3 child updates] ${count} from ${from}, ${span}`];
   rows.forEach((row, index) => {
     parts.push(
       "",
@@ -130,7 +143,7 @@ const make = Effect.gen(function* () {
     const threads = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
     if (threads._tag === "None") return yield* Effect.logWarning("fork.child-batch.no-threads");
     const rows = yield* sql<EventRow>`
-      SELECT id, child_thread_id AS "childThreadId", child_title AS "childTitle", heading, body,
+      SELECT id, parent_thread_id AS "parentThreadId", child_thread_id AS "childThreadId", child_title AS "childTitle", heading, body,
         at, urgent
       FROM fork_child_batch_events
       WHERE parent_thread_id = ${parentThreadId} AND batch_id IS NULL
@@ -159,12 +172,14 @@ const make = Effect.gen(function* () {
       const environmentId =
         environment._tag === "Some" ? yield* environment.value.getEnvironmentId : null;
       const link = (row: EventRow) =>
-        environmentId === null
-          ? `${row.childTitle} (${row.childThreadId})`
-          : formatThreadLink(
-              { environmentId, threadId: row.childThreadId as ThreadId },
-              row.childTitle,
-            );
+        fromInbox(row)
+          ? row.childTitle
+          : environmentId === null
+            ? `${row.childTitle} (${row.childThreadId})`
+            : formatThreadLink(
+                { environmentId, threadId: row.childThreadId as ThreadId },
+                row.childTitle,
+              );
       const senders = new Set(rows.map((row) => row.childThreadId));
       const id = `fork-child-batch:${batchId}`;
       yield* threads.value.sendToThread({
@@ -172,7 +187,9 @@ const make = Effect.gen(function* () {
         commandId: CommandId.make(id),
         threadId: parent.id,
         messageId: MessageId.make(id),
-        ...(senders.size === 1 ? { senderThreadId: rows[0]!.childThreadId as ThreadId } : {}),
+        ...(senders.size === 1 && !fromInbox(rows[0]!)
+          ? { senderThreadId: rows[0]!.childThreadId as ThreadId }
+          : {}),
         text: batchText(rows, link),
         attachments: [],
         mode: "auto",

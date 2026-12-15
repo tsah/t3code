@@ -12,22 +12,21 @@ import {
   inboxThread,
   isSnoozed,
   snoozeUntil,
-  focusedEntry,
+  focusedRow,
   isAnswerable,
   keyAction,
   nextOpenAfter,
+  settledOrder,
+  splitByOrder,
   stepFrom,
   waitingCount,
+  withQuestions,
 } from "./inboxView";
 
 import { item, entry } from "../../../test/inboxFixtures";
 describe("focus", () => {
-  const entries = [
-    entry("a", { status: "answered" }),
-    entry("b"),
-    entry("c"),
-    entry("d", { status: "skipped" }),
-  ];
+  const row = (key: string, open = true) => ({ key, open });
+  const rows = [row("a", false), row("b"), row("c"), row("d", false)];
 
   it("distinguishes successive merge notices with the same title and generic PR labels", () => {
     const notice = (number: number) =>
@@ -38,7 +37,6 @@ describe("focus", () => {
       });
     const first = notice(6191);
     const next = notice(6198);
-    expect(nextOpenAfter([first, next], entryKey(first))).toBe(entryKey(next));
     expect(inboxTitle(first.item)).toBe("acme/app#6191 · Merged: same title");
     expect(inboxTitle(next.item)).toBe("acme/app#6198 · Merged: same title");
     expect(inboxTitle({ ...first.item, links: [...first.item.links, ...next.item.links] })).toBe(
@@ -46,23 +44,43 @@ describe("focus", () => {
     );
   });
 
-  it("keeps the asked-for card, else the first open one", () => {
-    expect(focusedEntry(entries, "env:c")?.item.id).toBe("c");
-    expect(focusedEntry(entries, "env:gone")?.item.id).toBe("b");
-    expect(focusedEntry(entries, null)?.item.id).toBe("b");
-    expect(focusedEntry([], null)).toBeNull();
+  it("keeps the asked-for row, else the first open one", () => {
+    expect(focusedRow(rows, "c")?.key).toBe("c");
+    expect(focusedRow(rows, "gone")?.key).toBe("b");
+    expect(focusedRow(rows, null)?.key).toBe("b");
+    expect(focusedRow([], null)).toBeNull();
   });
 
   it("steps and clamps at the ends", () => {
-    expect(stepFrom(entries, "env:b", 1)).toBe("env:c");
-    expect(stepFrom(entries, "env:d", 1)).toBe("env:d");
-    expect(stepFrom(entries, "env:a", -1)).toBe("env:a");
+    expect(stepFrom(rows, "b", 1)).toBe("c");
+    expect(stepFrom(rows, "d", 1)).toBe("d");
+    expect(stepFrom(rows, "a", -1)).toBe("a");
   });
 
-  it("after a card closes, moves to the next open one, wrapping round", () => {
-    expect(nextOpenAfter(entries, "env:b")).toBe("env:c");
-    expect(nextOpenAfter(entries, "env:c")).toBe("env:b");
-    expect(nextOpenAfter([entry("x")], "env:x")).toBeNull();
+  it("after a row closes, moves to the next open one, wrapping round", () => {
+    expect(nextOpenAfter(rows, "b")).toBe("c");
+    expect(nextOpenAfter(rows, "c")).toBe("b");
+    expect(nextOpenAfter([row("x")], "x")).toBeNull();
+  });
+
+  it("holds new arrivals back until asked for, or until everything shown is done", () => {
+    const order = settledOrder([], [row("b"), row("c")]);
+    const arrived = [row("urgent"), row("c"), row("b")];
+    expect(settledOrder(order, arrived)).toBe(order);
+    const split = splitByOrder(order, arrived);
+    expect(split.settled.map(({ key }) => key)).toEqual(["b", "c"]);
+    expect(split.fresh.map(({ key }) => key)).toEqual(["urgent"]);
+    expect(settledOrder(order, [row("urgent")])).toEqual(["urgent"]);
+  });
+
+  it("puts thread questions after urgent cards and before decisions", () => {
+    const card = (category: "merge" | "decision") => ({
+      ...row(category),
+      entry: entry(category, { category }),
+    });
+    expect(
+      withQuestions([card("merge"), card("decision")], [row("question")]).map(({ key }) => key),
+    ).toEqual(["merge", "question", "decision"]);
   });
 });
 
