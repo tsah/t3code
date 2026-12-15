@@ -545,7 +545,12 @@ it.layer(layerTest)("CodexDriver", (it) => {
       const settings = launches[0]!.settings;
       expect(settings.homePath).toBe(shadowHome);
       const bundledSource = path.join(shadowHome, ".tmp", "bundled-marketplaces", "openai-bundled");
-      expect(codexAppServerArgs(settings.launchArgs)).toEqual([
+      // Fork-only: Linux adds ForkCodexCommandShell's startup file ahead of these.
+      const launchArgs = settings.launchArgs.replace(
+        /^-c "shell_environment_policy\S*BASH_ENV\S* /,
+        "",
+      );
+      expect(codexAppServerArgs(launchArgs)).toEqual([
         "app-server",
         "-c",
         "thread_unload_delay_secs=0",

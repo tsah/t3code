@@ -144,6 +144,7 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import * as WindowsProcessEnvironment from "../../process/windowsProcessEnvironment.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
+import { withCodexCommandShell } from "../../fork/ForkCodexCommandShell.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { codexAudioExtensions, isCodexAudio } from "../../provider/CodexAudio.ts";
 import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
@@ -2365,15 +2366,20 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
     ),
   );
 
+  const mergedEnvironment = yield* mergeProviderInstanceEnvironment(environment, hostEnvironment);
   const settings = {
     ...config,
     enabled,
     binaryPath: expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
     homePath: homeLayout.effectiveHomePath ?? "",
-    launchArgs: codexHomeLaunchArgs(yield* Path.Path, homeLayout, config.launchArgs),
+    // Fork-only: withCodexCommandShell keeps commands alive when Codex retires a thread.
+    launchArgs: yield* withCodexCommandShell({
+      launchArgs: codexHomeLaunchArgs(yield* Path.Path, homeLayout, config.launchArgs),
+      environment: mergedEnvironment,
+      stateDir: serverConfig.stateDir,
+    }),
   } satisfies CodexSettings;
 
-  const mergedEnvironment = yield* mergeProviderInstanceEnvironment(environment, hostEnvironment);
   return yield* makeCodexAdapter({
     instanceId,
     settings,

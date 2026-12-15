@@ -83,4 +83,6 @@ Code: `apps/desktop/src/fork/selfUpdate`, `apps/web/src/fork/selfUpdate`. Docs: 
 
 Linux has no self-update: `scripts/fork-install-cli.sh` builds the fork's CLI on the machine and installs it as its `t3` and background service. Run it again to update. Don't use `t3 update` on a fork server: it installs upstream's release over the fork.
 
-Docs: [Installing the fork on a Linux server](docs/user/fork-server-install.md).
+On Linux the fork also works around [a Codex bug](https://github.com/openai/codex/issues/46702) that ended running commands in unrelated Codex threads together with exit code 143.
+
+Code: `apps/server/src/fork/ForkCodexCommandShell.ts`. Docs: [Installing the fork on a Linux server](docs/user/fork-server-install.md).
