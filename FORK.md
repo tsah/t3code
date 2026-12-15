@@ -57,9 +57,9 @@ Code: `apps/web/src/fork/pinnedPage`. Docs: [Keyboard shortcuts](docs/user/keybi
 
 ## Launched threads
 
-A thread started with `t3_thread_launch` is a top-level thread that remembers the thread that launched it. Unlike a subagent, it keeps running when its parent stops. Move or detach the link in the lineage view, or with `t3_thread_attach` and `t3_thread_detach`. With `notifyParent`, it messages the parent when it finishes or stops to ask you something, including its last reply.
+A thread started with `t3_thread_launch` is a top-level thread that remembers the thread that launched it. Unlike a subagent, it keeps running when its parent stops. Move or detach the link in the lineage view, or with `t3_thread_attach` and `t3_thread_detach`. With `notifyParent`, it messages the parent when it finishes or stops to ask you something, including its last reply. Those reports and the launched thread's own messages to its parent reach the parent together, at most once every 5 minutes, and wait while you are writing there.
 
-Code: `apps/server/src/fork/ForkThreadLinks.ts`, `ForkParentNotify.ts`. Docs: [Launch parent links](docs/user/launch-parent-links.md), [Launched-thread reports](docs/user/launched-thread-reports.md).
+Code: `apps/server/src/fork/ForkThreadLinks.ts`, `ForkParentNotify.ts`, `ForkChildBatch.ts`. Docs: [Launch parent links](docs/user/launch-parent-links.md), [Launched-thread reports](docs/user/launched-thread-reports.md).
 
 ## Usage-limit takeover
 

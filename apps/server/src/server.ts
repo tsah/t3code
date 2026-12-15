@@ -115,6 +115,7 @@ import * as ForkInboxLinkHttp from "./fork/inbox/ForkInboxLinkHttp.ts"; // Fork-
 import * as ForkInboxNotifier from "./fork/inbox/ForkInboxNotifier.ts"; // Fork-only
 import * as ForkUsageTakeover from "./fork/ForkUsageTakeover.ts"; // Fork-only
 import * as ForkParentNotify from "./fork/ForkParentNotify.ts"; // Fork-only
+import * as ForkChildBatch from "./fork/ForkChildBatch.ts"; // Fork-only
 import * as ForkQueuedSwitch from "./fork/ForkQueuedSwitch.ts"; // Fork-only
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
@@ -842,6 +843,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
   // Fork-only (tsah/fork): a launched thread's parent hears when it is done or stuck.
   ForkParentNotify.layerReactor,
+  ForkChildBatch.layerReactor, // Fork-only
   ForkQueuedSwitch.layerReactor, // Fork-only
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,
@@ -967,6 +969,7 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   // Fork-only (tsah/fork): thread links outside upstream lineage.
   Layer.provideMerge(ForkThreadLinks.layer.pipe(Layer.provide(layerPersistence))),
   Layer.provideMerge(ForkParentNotify.layer.pipe(Layer.provide(layerPersistence))),
+  Layer.provideMerge(ForkChildBatch.layer.pipe(Layer.provide(layerPersistence))), // Fork-only
   Layer.provideMerge(ForkQueuedSwitch.layer.pipe(Layer.provide(layerPersistence))), // Fork-only
   // Fork-only (tsah/fork): the Inbox's cards and push state.
   Layer.provideMerge(ForkInboxStore.layer.pipe(Layer.provide(layerPersistence))),

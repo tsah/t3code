@@ -74,6 +74,7 @@ import {
   liveQuestionRequestIds,
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
+import * as ForkChildBatch from "../fork/ForkChildBatch.ts"; // Fork-only
 import * as ForkThreadLinks from "../fork/ForkThreadLinks.ts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -4172,6 +4173,15 @@ const make = Effect.gen(function* () {
         requestKey: key,
         operation: "thread-send",
       });
+      const batched = yield* forkBatchToLauncher(
+        threadManagement,
+        scope,
+        input,
+        parent?.thread,
+        target,
+        messageId,
+      ); // Fork-only
+      if (batched !== undefined) return batched; // Fork-only
       const result = yield* threadManagement
         .sendToThread({
           projectId: target.thread.projectId,
@@ -4436,3 +4446,56 @@ export const layer: Layer.Layer<
   | ServerSettings.ServerSettingsService
   | RemoteDelegation.RemoteDelegation
 > = Layer.effect(OrchestratorMcpService, make);
+
+// Fork-only (tsah/fork): a launched thread's plain message to its launcher joins the next batch.
+const forkBatchToLauncher = Effect.fn("OrchestratorMcpService.forkBatchToLauncher")(function* (
+  threads: ThreadManagementService.ThreadManagementService["Service"],
+  scope: McpInvocationScope,
+  input: OrchestratorMcpThreadSendInput,
+  sender: OrchestrationV2ThreadProjection["thread"] | undefined,
+  target: Pick<OrchestrationV2ThreadProjection, "thread">,
+  messageId: MessageId,
+) {
+  if (sender === undefined || input.urgent === true) return undefined;
+  if ((input.mode ?? "auto") !== "auto" && input.mode !== "queue") return undefined;
+  if (input.freshContext === true || input.outputSchema !== undefined) return undefined;
+  const links = yield* Effect.serviceOption(ForkThreadLinks.ForkThreadLinks);
+  const batch = yield* Effect.serviceOption(ForkChildBatch.ForkChildBatch);
+  if (links._tag === "None" || batch._tag === "None") return undefined;
+  const launcher = (yield* links.value
+    .parentsOf([sender.id])
+    .pipe(Effect.orElseSucceed(() => new Map()))).get(sender.id);
+  if (
+    launcher === undefined ||
+    launcher.kind !== "launched" ||
+    launcher.threadId !== input.threadId
+  ) {
+    return undefined;
+  }
+  const shell = yield* threads
+    .getThreadShell(input.threadId)
+    .pipe(Effect.orElseSucceed(() => null));
+  if (shell === null || shell.latestRunId === null) return undefined;
+  const records = yield* threads
+    .getThreadRecords(input.threadId, ["runs"], { runIds: [shell.latestRunId] })
+    .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
+  const run = records.runs[0];
+  if (run === undefined) return undefined;
+  yield* batch.value.enqueue({
+    id: messageId,
+    parentThreadId: input.threadId,
+    childThreadId: sender.id,
+    childTitle: sender.title,
+    heading: `Message from ${sender.title} (${sender.id})`,
+    body: input.message,
+    urgent: false,
+  });
+  return {
+    threadId: input.threadId,
+    link: threadLinkFor(scope, input.threadId, target.thread.title),
+    messageId,
+    runId: run.id,
+    status: run.status,
+    delivery: "batched",
+  } satisfies OrchestratorMcpThreadSendResult;
+});

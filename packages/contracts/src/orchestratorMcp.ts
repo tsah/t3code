@@ -639,6 +639,13 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
     }),
   ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
+  /** Fork-only: skip the 5-minute batch a launched thread's message to its launcher joins. */
+  urgent: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "To the thread that launched you: deliver now instead of in the next 5-minute batch. Only when it cannot wait.",
+    }),
+  ),
 });
 export type OrchestratorMcpThreadSendInput = typeof OrchestratorMcpThreadSendInput.Type;
 
@@ -649,7 +656,8 @@ export const OrchestratorMcpThreadSendResult = Schema.Struct({
   runId: RunId,
   taskId: Schema.optional(NodeId),
   status: OrchestrationV2RunStatus,
-  delivery: Schema.Literals(["started", "queued", "steered", "restarted"]),
+  /** Fork-only: `batched` joins the launcher's next 5-minute batch. */
+  delivery: Schema.Literals(["started", "queued", "steered", "restarted", "batched"]),
   /** With `steered`: whether the provider has read the message yet. */
   read: Schema.optional(Schema.Boolean),
 });

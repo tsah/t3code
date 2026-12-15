@@ -23,6 +23,7 @@ import * as Stream from "effect/Stream";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as ForkChildBatch from "./ForkChildBatch.ts";
 import * as ForkThreadLinks from "./ForkThreadLinks.ts";
 
 /** Long enough for a queued message to start its run, so a busy child is not reported idle. */
@@ -166,22 +167,33 @@ const make = Effect.gen(function* () {
 
     // Ids come from the milestone, so a repeat replays instead of sending twice.
     const id = `fork-parent-notify:${event.id}`;
-    yield* threads.value.sendToThread({
-      projectId: parentShell.projectId,
-      commandId: CommandId.make(id),
-      threadId: parent.threadId,
-      messageId: MessageId.make(id),
-      senderThreadId: childThreadId,
-      text: parentMessageText({
-        child,
-        state,
-        lastMessage,
+    const text = parentMessageText({ child, state, lastMessage });
+    const [heading = "", ...rest] = text.split("\n");
+    yield* ForkChildBatch.enqueueOr(
+      {
+        id,
+        parentThreadId: parent.threadId,
+        childThreadId,
+        childTitle: child.title,
+        heading,
+        body: rest.join("\n"),
+        urgent:
+          event.type === "thread.needs_input" ||
+          (event.type === "thread.run_settled" && event.outcome === "failed"),
+      },
+      threads.value.sendToThread({
+        projectId: parentShell.projectId,
+        commandId: CommandId.make(id),
+        threadId: parent.threadId,
+        messageId: MessageId.make(id),
+        senderThreadId: childThreadId,
+        text,
+        attachments: [],
+        mode: "auto",
+        createdBy: "agent",
+        creationSource: "server",
       }),
-      attachments: [],
-      mode: "auto",
-      createdBy: "agent",
-      creationSource: "server",
-    });
+    );
   });
 
   const handle: ForkParentNotify["Service"]["handle"] = (event) =>

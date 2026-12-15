@@ -1212,6 +1212,11 @@ const threadSendCommand = Command.make("send", {
     Flag.withDescription("Request a separate turn even if the current turn can accept messages."),
     Flag.withDefault(false),
   ),
+  // Fork-only: a launched thread's message to its launcher otherwise joins a 5-minute batch.
+  urgent: Flag.Boolean("urgent").pipe(
+    Flag.withDescription("To the thread that launched you: deliver now instead of batched."),
+    Flag.withDefault(false),
+  ),
   ...projectLocationFlags,
   thread: threadArgument,
   message: messageArgument,
@@ -1257,10 +1262,11 @@ const threadSendCommand = Command.make("send", {
               message,
               mode: flags.queue || Option.isSome(flags.outputSchema) ? "queue" : "auto",
               ...output,
+              ...(flags.urgent ? { urgent: true } : {}),
             },
             OrchestratorMcpThreadSendResult,
           );
-          if (flags.wait) {
+          if (flags.wait && sent.delivery !== "batched") {
             return yield* finishRun(tools, {
               threadId,
               runId: sent.runId,
@@ -1270,7 +1276,13 @@ const threadSendCommand = Command.make("send", {
           }
           yield* flags.json
             ? printJson(sent)
-            : Console.log(sent.delivery === "queued" ? "Queued." : "Sent.");
+            : Console.log(
+                sent.delivery === "queued"
+                  ? "Queued."
+                  : sent.delivery === "batched" // Fork-only
+                    ? "Batched: your launcher gets it with the next 5-minute batch."
+                    : "Sent.",
+              );
         }),
       );
     }).pipe(reportThreadErrors),
