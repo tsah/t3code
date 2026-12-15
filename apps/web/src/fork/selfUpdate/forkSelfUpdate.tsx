@@ -69,7 +69,7 @@ export function useForkSelfUpdatePaletteItems(): ReadonlyArray<CommandPaletteAct
       title: `Restart to install fork update (${updateLabel(state)})`,
       icon: <DownloadIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
-        await installLocalUpdate(bridge, undefined, version);
+        await installLocalUpdate(bridge, version);
       },
     });
   }
