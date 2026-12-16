@@ -21,7 +21,7 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { answerLocal, storeOrFail } from "./ForkInbox.ts";
+import { answerLocal, cardTopics, storeOrFail } from "./ForkInbox.ts";
 
 const NO_STORE = { "cache-control": "no-store" };
 
@@ -56,7 +56,8 @@ const itemsRoute = HttpRouter.add(
     if (store._tag === "None") return refusal(404, "unavailable", "No Inbox here.");
     const items = yield* store.value.list.pipe(Effect.option);
     if (items._tag === "None") return refusal(500, "unavailable", "Reading the Inbox failed.");
-    return HttpServerResponse.jsonUnsafe({ items: items.value }, { headers: NO_STORE });
+    const topics = yield* cardTopics(items.value);
+    return HttpServerResponse.jsonUnsafe({ items: items.value, topics }, { headers: NO_STORE });
   }),
 );
 

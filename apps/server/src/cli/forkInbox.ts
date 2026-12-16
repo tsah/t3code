@@ -193,7 +193,7 @@ const postCommand = Command.make("post", {
     "info",
   ]).pipe(
     Flag.withDescription(
-      "Sets its place and how it notifies. report is a status report to read first: it sorts above everything, and a repost under its --dedupe-key replaces it and pushes again. report, login, merge and alert push at once; design and decision push in a batch at most every 30 minutes; info never pushes. Default: from the kind (login, info, else decision).",
+      "Sets how it notifies and, with --blocking, its place. report is a status report to read first: it sorts above everything, and a repost under its --dedupe-key replaces it and pushes again. report, login, merge and alert push at once; design and decision push in a batch at most every 30 minutes; info never pushes. Default: from the kind (login, info, else decision).",
     ),
     Flag.optional,
   ),
@@ -233,6 +233,12 @@ const postCommand = Command.make("post", {
   holdsUp: Flag.String("holds-up").pipe(
     Flag.withDescription("What waits on this card. Repeat for more."),
     Flag.atLeast(0),
+  ),
+  blocking: Flag.Literals("blocking", ["stopped", "holds-up", "nothing"]).pipe(
+    Flag.withDescription(
+      "What waits for the answer: stopped (the poster cannot go on), holds-up (the work in --holds-up) or nothing. Merge, design and decision cards need this or --holds-up. It sets the card's place in the Inbox.",
+    ),
+    Flag.optional,
   ),
   aboutThread: Flag.String("about-thread").pipe(
     Flag.withDescription(
@@ -313,6 +319,10 @@ const postCommand = Command.make("post", {
           onSome: (id) => ({ supersedes: id }),
         }),
         ...(flags.holdsUp.length === 0 ? {} : { holdsUp: flags.holdsUp }),
+        ...Option.match(flags.blocking, {
+          onNone: () => ({}),
+          onSome: (blocking) => ({ blocking }),
+        }),
         ...(flags.aboutThread.length === 0 ? {} : { aboutThreads: flags.aboutThread }),
         ...(flags.subject.length === 0 ? {} : { subjects: flags.subject }),
         ...Option.match(flags.subjectVersion, {

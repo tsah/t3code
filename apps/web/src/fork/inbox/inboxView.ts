@@ -4,10 +4,9 @@
  */
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
-  FORK_INBOX_CATEGORY_RANK,
   type ForkInboxDismissReason,
   type ForkInboxEntry,
-  forkInboxCategoryOf,
+  forkInboxGroupOf,
   type ForkInboxItem,
   type ForkInboxOption,
 } from "@t3tools/contracts";
@@ -89,15 +88,12 @@ export function splitByOrder<Row extends InboxRow>(
   };
 }
 
-/** Where questions asked inside threads go: an agent is stopped on them, so before decisions. */
+/** Questions asked inside threads go ahead of the other cards an agent is stopped on. */
 export function withQuestions<Row extends InboxRow>(
   cards: ReadonlyArray<Row & { readonly entry: ForkInboxEntry }>,
   questions: ReadonlyArray<Row>,
 ): ReadonlyArray<Row> {
-  const at = cards.findIndex(
-    ({ entry }) =>
-      FORK_INBOX_CATEGORY_RANK[forkInboxCategoryOf(entry.item)] >= FORK_INBOX_CATEGORY_RANK.design,
-  );
+  const at = cards.findIndex(({ entry }) => forkInboxGroupOf(entry.item) !== "first");
   const split = at === -1 ? cards.length : at;
   return [...cards.slice(0, split), ...questions, ...cards.slice(split)];
 }

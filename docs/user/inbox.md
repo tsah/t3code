@@ -5,8 +5,9 @@ One page that lists everything agents and scripts are waiting on you for: decisi
 - Each machine keeps its own cards. The machine serving the page also shows the cards of every linked machine running the fork.
 - Answering a card sends `[T3 Inbox] <title>: <option>` (plus your comment) to the card's thread as **your** message. A fallback to a manager on another machine goes through the linked agent messaging service. For non-login cards, when that thread did not post the card itself (a manager posted it for a worker), the message also carries what the card said: area, task, risk, its text, options and links.
 - Settling, archiving or deleting a thread dismisses its open cards: cards it posted, cards whose answer goes to it, and cards that name it with `--about-thread`. Nothing is sent to the thread. Only threads on the card's own machine count; a thread from another machine never dismisses a card.
-- Open cards are listed by category: report, login, merge, alert, design call, decision, info. Within one, cards that hold up more come first, then the oldest.
-- A question an agent asked inside a thread comes up among the cards, before design calls and decisions: pick with `1`–`9` or write your own answer, then `Enter`. The answer goes straight back to the waiting agent. A question with attachments, and one a subagent asked, is answered in its thread. Threads on linked machines show here only when this app is connected to that machine.
+- Open cards are listed by what waits on you: reports, sign-ins and alerts; then cards whose agent is stopped until you answer; then cards that hold up other work; then cards nothing waits on; then notes.
+- Within each of those, cards of one topic stay together, and the topic that has waited longest comes first. Inside a topic the oldest card comes first. The topic is the manager thread the posting thread was launched under. [Your configured manager](./fork-agent-setup.md#route-comments-to-your-manager) does not count, so the threads it launched are each their own topic. A card outside any such thread goes by its area.
+- A question an agent asked inside a thread comes up right after reports, sign-ins and alerts: pick with `1`–`9` or write your own answer, then `Enter`. The answer goes straight back to the waiting agent. A question with attachments, and one a subagent asked, is answered in its thread. Threads on linked machines show here only when this app is connected to that machine.
 - The order holds still while you read. Cards that arrive meanwhile wait behind **Show N new** (`n`); they come up by themselves once everything shown is done.
 
 ## Diagrams and code on cards
@@ -170,7 +171,7 @@ Every command takes `--base-dir` like other `t3` commands and talks to the runni
 `post` flags:
 
 - `--kind decision|question|login|info` is required. Every card but merge and design also needs `--title`.
-- `--category report|login|merge|alert|design|decision|info`: the card's place in the list and how it notifies (also on `update`). Default: `login` for login cards, `info` for info cards, else `decision`.
+- `--category report|login|merge|alert|design|decision|info`: how the card notifies and, with `--blocking`, its place in the list (also on `update`). Default: `login` for login cards, `info` for info cards, else `decision`.
 - `--body <markdown>`; `--body -` reads stdin.
 - `--option id:label[:primary|danger][:comment]`, repeat up to 9. `comment` means the user must say why. Every submitted choice closes the card. To request sign-in after a user chooses Start, post a separate login card.
 - `--recommend <option id>`, `--link label=url` (repeatable).
@@ -178,7 +179,8 @@ Every command takes `--base-dir` like other `t3` commands and talks to the runni
 - `--answer-to <thread id>`: the thread that receives the answer. Default `$T3CODE_THREAD_ID`, which agent shells have set. `--answer-to none` records a choice without sending it. Comments still follow the routing above.
 - `--dedupe-key <key>`: an open card with the same key is updated instead of a new one posted (same id back).
 - `--supersedes <card id>`: closes that card as superseded.
-- `--holds-up <thing>` (repeatable): what waits on this card. Cards holding up more sort first.
+- `--blocking stopped|holds-up|nothing`: what waits for the answer. `stopped`: the poster cannot go on. `holds-up`: the work named in `--holds-up` waits. `nothing`: nothing waits. Merge, design and decision cards are refused without it, unless `--holds-up` is given.
+- `--holds-up <thing>` (repeatable): what waits on this card.
 - `--about-thread <thread id>` (repeatable): a thread the card is about, such as the worker a manager posts for. Settling it closes the card.
 - `--subject <s>` (repeatable) and `--subject-version <v>`: see [Same subject, one card](#same-subject-one-card).
 - `--expires-in <seconds>`: the card expires by itself.

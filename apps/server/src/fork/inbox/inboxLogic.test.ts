@@ -12,7 +12,8 @@ import {
   applyUpdate,
   cardFromPost,
   cardSubjects,
-  compareEntries,
+  sortEntries,
+  topicThread,
   discussionWentIdle,
   historyBound,
   historyRow,
@@ -31,6 +32,7 @@ const card = (overrides: Partial<ForkInboxItem> = {}): ForkInboxItem => ({
     id: "ibx_1",
     post: {
       kind: "decision",
+      blocking: "nothing",
       title: "Merge PR 42?",
       options: [
         { id: "merge", label: "Merge", style: "primary" },
@@ -68,7 +70,10 @@ describe("cardFromPost", () => {
       answerToThreadId: null,
       now: "2026-12-15T00:00:00.000Z",
     };
-    const made = cardFromPost({ ...at, post: { kind: "decision", title: "Turn it on", todo } });
+    const made = cardFromPost({
+      ...at,
+      post: { kind: "decision", blocking: "stopped", title: "Turn it on", todo },
+    });
     expect(made.options.map((option) => option.id)).toEqual(["done", "cannot"]);
     expect(made.todo).toEqual({ where: "Cloud console", watching: null });
     expect(() => cardFromPost({ ...at, post: { kind: "info", title: "x", todo } })).toThrow(
@@ -80,7 +85,7 @@ describe("cardFromPost", () => {
     const post = (extra: object) => () =>
       cardFromPost({
         id: "x",
-        post: { kind: "decision", title: "T", ...extra },
+        post: { kind: "decision", blocking: "nothing", title: "T", ...extra },
         sourceThreadId: null,
         answerToThreadId: null,
         now: at,
@@ -122,40 +127,119 @@ describe("isExpired", () => {
   });
 });
 
-describe("compareEntries", () => {
-  const entry = (id: string, overrides: Partial<ForkInboxItem>): ForkInboxEntry => ({
+describe("what waits on a card", () => {
+  const post = (extra: object) =>
+    cardFromPost({
+      id: "x",
+      post: { kind: "decision", title: "T", ...extra },
+      sourceThreadId: null,
+      answerToThreadId: null,
+      now: at,
+    });
+
+  it("must be stated on a decision, and must agree with holdsUp", () => {
+    expect(() => post({})).toThrow(/must say what waits/);
+    expect(() => post({ blocking: "holds-up" })).toThrow(/needs holdsUp/);
+    expect(() => post({ blocking: "nothing", holdsUp: ["release"] })).toThrow(/contradicts/);
+    expect(post({ holdsUp: ["release"] }).blocking).toBe("holds-up");
+    expect(post({ blocking: "stopped" }).blocking).toBe("stopped");
+    expect(post({ kind: "info" }).blocking).toBeNull();
+  });
+
+  it("follows an update of what is held up", () => {
+    const held = post({ holdsUp: ["release"] });
+    expect(applyUpdate(held, { id: "x", holdsUp: [] }, at).blocking).toBe("nothing");
+    expect(applyUpdate(held, { id: "x", blocking: "nothing" }, at).holdsUp).toEqual([]);
+    const stopped = post({ blocking: "stopped" });
+    expect(applyUpdate(stopped, { id: "x", holdsUp: ["release"] }, at).blocking).toBe("stopped");
+  });
+});
+
+describe("topicThread", () => {
+  it("is the topmost launcher below the manager", () => {
+    const [boss, lead, hand] = ["boss", "lead", "hand"].map((id) => ThreadId.make(id)) as [
+      ThreadId,
+      ThreadId,
+      ThreadId,
+    ];
+    const parents = new Map([
+      [hand, lead],
+      [lead, boss],
+    ]);
+    const from = (sourceThreadId: ThreadId) => card({ sourceThreadId });
+    expect(topicThread(from(hand), parents, boss)).toBe(lead);
+    expect(topicThread(from(lead), parents, boss)).toBe(lead);
+    expect(topicThread(from(boss), parents, boss)).toBeNull();
+    expect(topicThread(from(hand), parents, null)).toBe(boss);
+    expect(
+      topicThread(
+        from(hand),
+        new Map([
+          [hand, lead],
+          [lead, hand],
+        ]),
+        null,
+      ),
+    ).not.toBeNull();
+  });
+});
+
+describe("sortEntries", () => {
+  const entry = (
+    id: string,
+    overrides: Partial<ForkInboxItem>,
+    topic: string | null = null,
+  ): ForkInboxEntry => ({
     environmentId: EnvironmentId.make("env"),
     environmentLabel: "albatross",
     item: card({ id, ...overrides }),
+    topic: topic === null ? null : { key: topic, label: topic },
   });
+  const hour = (h: number) => `2026-12-08T${String(h).padStart(2, "0")}:00:00.000Z`;
+  const order = (entries: ReadonlyArray<ForkInboxEntry>) =>
+    sortEntries(entries, Date.parse(hour(20))).map((e) => e.item.id);
 
-  it("puts open cards by category, then by work held up and age, then closed newest first", () => {
-    const sorted = [
-      entry("alert", { kind: "info", category: "alert" }),
-      entry("merge", { category: "merge" }),
-      entry("design", { category: "design" }),
-      entry("closed-old", { status: "answered", updatedAt: "2026-12-08T09:00:00.000Z" }),
-      entry("info", { kind: "info" }),
-      entry("decision-new", { createdAt: "2026-12-08T11:00:00.000Z" }),
-      entry("decision-old", { createdAt: "2026-12-08T09:00:00.000Z" }),
-      entry("decision-blocking", { holdsUp: ["release", "deploy"] }),
-      entry("closed-new", { status: "skipped", updatedAt: "2026-12-08T12:00:00.000Z" }),
-      entry("login", { kind: "login" }),
-      entry("report", { kind: "info", category: "report" }),
-    ].sort(compareEntries);
-    expect(sorted.map((e) => e.item.id)).toEqual([
+  it("goes by what waits before category, then age, then closed newest first", () => {
+    expect(
+      order([
+        entry("merge", { category: "merge", createdAt: hour(12) }),
+        entry("info", { kind: "info", blocking: null, createdAt: hour(1) }),
+        entry("closed-old", { status: "answered", updatedAt: hour(9) }),
+        entry("older-post-holding-up", { blocking: null, holdsUp: ["release"] }),
+        entry("decision", { createdAt: hour(9) }),
+        entry("same-age-design", { category: "design", createdAt: hour(9) }),
+        entry("stopped", { blocking: "stopped", createdAt: hour(13) }),
+        entry("closed-new", { status: "skipped", updatedAt: hour(12) }),
+        entry("alert", { kind: "info", category: "alert" }),
+        entry("login", { kind: "login" }),
+        entry("report", { kind: "info", category: "report" }),
+      ]),
+    ).toEqual([
       "report",
       "login",
-      "merge",
       "alert",
-      "design",
-      "decision-blocking",
-      "decision-old",
-      "decision-new",
+      "stopped",
+      "older-post-holding-up",
+      "decision",
+      "same-age-design",
+      "merge",
       "info",
       "closed-new",
       "closed-old",
     ]);
+  });
+
+  it("keeps a topic together within a group, the longest waiting topic first", () => {
+    expect(
+      order([
+        entry("chat-new", { createdAt: hour(8) }, "chat"),
+        entry("lineage-new", { createdAt: hour(9) }, "lineage"),
+        entry("lineage-old", { createdAt: hour(5) }, "lineage"),
+        entry("alone", { createdAt: hour(7) }),
+        entry("chat-snoozed", { createdAt: hour(1), snoozedUntil: hour(23) }, "chat"),
+        entry("chat-stopped", { createdAt: hour(10), blocking: "stopped" }, "chat"),
+      ]),
+    ).toEqual(["chat-stopped", "lineage-old", "lineage-new", "alone", "chat-snoozed", "chat-new"]);
   });
 });
 
@@ -182,6 +266,7 @@ describe("answerMessageText for a thread that did not post the card", () => {
         post: {
           kind: "decision",
           category: "merge",
+          blocking: "nothing",
           area: "Run Simulation",
           task: "Record checks for line-sequential files",
           risk: { change: "LOW", design: "MEDIUM", designAccepted: false },
@@ -282,7 +367,7 @@ describe("merge and design cards", () => {
   const post = (extra: object) =>
     cardFromPost({
       id: "ibx_m",
-      post: { kind: "decision", category: "merge", ...extra },
+      post: { kind: "decision", category: "merge", blocking: "nothing", ...extra },
       sourceThreadId: worker,
       answerToThreadId: worker,
       now: at,
@@ -313,7 +398,13 @@ describe("merge and design cards", () => {
     expect(
       cardFromPost({
         id: "ibx_d",
-        post: { kind: "decision", category: "design", area: "Inbox", task: "Card layout" },
+        post: {
+          kind: "decision",
+          category: "design",
+          blocking: "nothing",
+          area: "Inbox",
+          task: "Card layout",
+        },
         sourceThreadId: worker,
         answerToThreadId: worker,
         now: at,

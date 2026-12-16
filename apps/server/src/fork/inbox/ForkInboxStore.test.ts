@@ -37,6 +37,7 @@ const freshStore = (environmentId = "local") =>
 
 const decision = {
   kind: "decision" as const,
+  blocking: "nothing" as const,
   title: "Merge PR 42?",
   options: [
     { id: "merge", label: "Merge", style: "primary" as const },
@@ -244,7 +245,11 @@ it.effect("dismissed decisions tell their thread once, together; an info card te
     const store = yield* ForkInboxStore;
     const batch = yield* ForkChildBatch.ForkChildBatch;
     const post = (title: string, kind: "decision" | "info" = "decision") =>
-      store.post({ post: { kind, title }, sourceThreadId: worker, answerToThreadId: worker });
+      store.post({
+        post: { kind, title, ...(kind === "decision" ? { blocking: "nothing" as const } : {}) },
+        sourceThreadId: worker,
+        answerToThreadId: worker,
+      });
     const first = yield* post("Ship the parser?");
     const second = yield* post("Rename the flag?");
     const info = yield* post("Nightly build is green", "info");

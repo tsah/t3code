@@ -5,12 +5,16 @@
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import {
+  type ForkInboxBlocking,
   type ForkInboxCategory,
+  FORK_INBOX_BLOCKING_CATEGORIES,
   FORK_INBOX_CATEGORY_RANK,
+  FORK_INBOX_GROUPS,
   forkInboxClosedByOf,
   FORK_INBOX_STRUCTURED_CATEGORIES,
   FORK_INBOX_TODO_OPTIONS,
   forkInboxCategoryOf,
+  forkInboxGroupOf,
   type ForkInboxDismissReason,
   type ForkInboxEntry,
   type ForkInboxItem,
@@ -169,6 +173,33 @@ const structure = (input: {
   return { title: `${area}: ${task}`, area, task, risk };
 };
 
+/** What waits on a card. `holdsUp` alone says `holds-up`; the two must agree. */
+const statedBlocking = (input: {
+  readonly category: ForkInboxCategory;
+  readonly blocking: ForkInboxBlocking | undefined;
+  readonly holdsUp: ReadonlyArray<string>;
+}): ForkInboxBlocking | null => {
+  const { blocking, category, holdsUp } = input;
+  if (blocking === undefined) {
+    if (holdsUp.length > 0) return "holds-up";
+    if (!FORK_INBOX_BLOCKING_CATEGORIES.has(category)) return null;
+    throw new InboxInputError({
+      message: `A ${category} card must say what waits on it. Set blocking to "stopped" (this thread cannot go on without the answer), "holds-up" with holdsUp naming the work that waits, or "nothing".`,
+    });
+  }
+  if (blocking === "holds-up" && holdsUp.length === 0) {
+    throw new InboxInputError({
+      message: 'blocking "holds-up" needs holdsUp: name the work that waits on this card.',
+    });
+  }
+  if (blocking === "nothing" && holdsUp.length > 0) {
+    throw new InboxInputError({
+      message: 'blocking "nothing" contradicts holdsUp. Use "holds-up", or leave holdsUp empty.',
+    });
+  }
+  return blocking;
+};
+
 /** A card answered or dismissed by the user blocks new cards on its subject this long. */
 export const SUBJECT_BLOCK_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -319,8 +350,10 @@ export const cardFromPost = (input: {
     throw new InboxInputError({ message: "A login card needs `login` with its url." });
   }
   const category = post.category ?? null;
+  const placedAs = forkInboxCategoryOf({ kind: post.kind, category });
+  const holdsUp = (post.holdsUp ?? []).filter((what) => what.trim() !== "");
   const shaped = structure({
-    category: forkInboxCategoryOf({ kind: post.kind, category }),
+    category: placedAs,
     title: post.title,
     area: post.area,
     task: post.task,
@@ -350,7 +383,8 @@ export const cardFromPost = (input: {
     answerToThreadId: input.answerToThreadId,
     dedupeKey: post.dedupeKey ?? null,
     supersedes: post.supersedes ?? null,
-    holdsUp: post.holdsUp ?? [],
+    holdsUp,
+    blocking: statedBlocking({ category: placedAs, blocking: post.blocking, holdsUp }),
     aboutThreadIds: [...new Set(post.aboutThreads ?? [])],
     subjects: cardSubjects({
       aboutThreadIds: post.aboutThreads ?? [],
@@ -432,6 +466,17 @@ export const applyUpdate = (
           : null,
   });
   const links = update.links ?? item.links;
+  const holdsUp =
+    update.holdsUp?.filter((what) => what.trim() !== "") ??
+    (update.blocking === "nothing" ? [] : item.holdsUp);
+  // New holdsUp alone restates what waits, except on a card whose poster is stopped.
+  const blocking =
+    update.blocking ??
+    (update.holdsUp === undefined || item.blocking === "stopped"
+      ? item.blocking
+      : holdsUp.length > 0
+        ? "holds-up"
+        : "nothing");
   return {
     ...item,
     ...shaped,
@@ -456,7 +501,8 @@ export const applyUpdate = (
     subjectVersion:
       update.subjectVersion === undefined ? item.subjectVersion : update.subjectVersion,
     login: update.login === undefined ? item.login : update.login,
-    holdsUp: update.holdsUp ?? item.holdsUp,
+    holdsUp,
+    blocking: blocking === null ? null : statedBlocking({ category: after, blocking, holdsUp }),
     expiresAt,
     history: { ...item.history, updates: item.history.updates + 1 },
     updatedAt: now,
@@ -466,22 +512,73 @@ export const applyUpdate = (
 export const isExpired = (item: ForkInboxItem, nowMs: number): boolean =>
   item.status === "open" && item.expiresAt !== null && Date.parse(item.expiresAt) <= nowMs;
 
+/** Parent links from a card's thread up to its topic are followed this far at most. */
+const TOPIC_DEPTH = 32;
+
 /**
- * Open cards first, by category: login, merge, alert, design, decision, info. Within one, cards
- * that hold up more work come first, then the oldest. Closed cards follow, newest first.
+ * The thread whose work a card belongs to: the topmost launcher above its poster, not counting
+ * `manager`, the one thread that oversees everything. Null for the manager's own cards and for
+ * cards of no thread.
  */
-export const compareEntries = (a: ForkInboxEntry, b: ForkInboxEntry): number => {
-  const aOpen = a.item.status === "open";
-  const bOpen = b.item.status === "open";
-  if (aOpen !== bOpen) return aOpen ? -1 : 1;
-  if (!aOpen) return b.item.updatedAt.localeCompare(a.item.updatedAt);
-  const rank =
-    FORK_INBOX_CATEGORY_RANK[forkInboxCategoryOf(a.item)] -
-    FORK_INBOX_CATEGORY_RANK[forkInboxCategoryOf(b.item)];
-  if (rank !== 0) return rank;
-  const holds = b.item.holdsUp.length - a.item.holdsUp.length;
-  if (holds !== 0) return holds;
-  return a.item.createdAt.localeCompare(b.item.createdAt);
+export const topicThread = (
+  item: ForkInboxItem,
+  parents: ReadonlyMap<ThreadId, ThreadId>,
+  manager: ThreadId | null,
+): ThreadId | null => {
+  let thread = item.sourceThreadId ?? item.answerToThreadId ?? item.aboutThreadIds[0] ?? null;
+  if (thread === null || thread === manager) return null;
+  for (let depth = 0; depth < TOPIC_DEPTH; depth++) {
+    const parent = parents.get(thread);
+    if (parent === undefined || parent === manager) return thread;
+    thread = parent;
+  }
+  return thread;
+};
+
+const topicKeyOf = (entry: ForkInboxEntry): string =>
+  `${entry.environmentId}:${entry.topic?.key ?? `card:${entry.item.id}`}`;
+
+/**
+ * The Inbox's order. Open cards go by what waits on them (`forkInboxGroupOf`). Within a group,
+ * cards of one topic stay together: the topic waiting longest first, and in it the oldest card.
+ * A snoozed card does not count as its topic's oldest. Reports, sign-ins and alerts go by
+ * category instead of topic. Closed cards follow, newest first.
+ */
+export const sortEntries = (
+  entries: ReadonlyArray<ForkInboxEntry>,
+  nowMs: number,
+): Array<ForkInboxEntry> => {
+  const placed = entries.map((entry) => {
+    const { item } = entry;
+    const group = forkInboxGroupOf(item);
+    const rank = FORK_INBOX_CATEGORY_RANK[forkInboxCategoryOf(item)];
+    const topic = group === "first" ? `category:${rank}` : topicKeyOf(entry);
+    const awake = item.snoozedUntil === null || Date.parse(item.snoozedUntil) <= nowMs;
+    return { entry, open: item.status === "open", group, rank, topic, awake };
+  });
+  const since = new Map<string, string>();
+  for (const { entry, open, group, topic, awake } of placed) {
+    if (!open || !awake) continue;
+    const key = `${group}:${topic}`;
+    const oldest = since.get(key);
+    if (oldest === undefined || entry.item.createdAt < oldest) since.set(key, entry.item.createdAt);
+  }
+  const sinceOf = ({ entry, group, topic }: (typeof placed)[number]) =>
+    since.get(`${group}:${topic}`) ?? entry.item.createdAt;
+  return placed
+    .sort((a, b) => {
+      if (a.open !== b.open) return a.open ? -1 : 1;
+      if (!a.open) return b.entry.item.updatedAt.localeCompare(a.entry.item.updatedAt);
+      return (
+        FORK_INBOX_GROUPS.indexOf(a.group) - FORK_INBOX_GROUPS.indexOf(b.group) ||
+        (a.group === "first" ? a.rank - b.rank : 0) ||
+        sinceOf(a).localeCompare(sinceOf(b)) ||
+        a.topic.localeCompare(b.topic) ||
+        a.entry.item.createdAt.localeCompare(b.entry.item.createdAt) ||
+        a.rank - b.rank
+      );
+    })
+    .map(({ entry }) => entry);
 };
 
 /** Card text longer than this is cut; the full card is one `t3_inbox_get` away. */

@@ -21,6 +21,7 @@ export const item = (id: string, overrides: Partial<ForkInboxItem> = {}): ForkIn
   dedupeKey: null,
   supersedes: null,
   holdsUp: [],
+  blocking: null,
   aboutThreadIds: [],
   subjects: [],
   subjectVersion: null,
@@ -37,4 +38,5 @@ export const entry = (id: string, overrides: Partial<ForkInboxItem> = {}): ForkI
   environmentId: EnvironmentId.make("env"),
   environmentLabel: "albatross",
   item: item(id, overrides),
+  topic: null,
 });

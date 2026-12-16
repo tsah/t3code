@@ -82,6 +82,7 @@ def run(db, args):
         digest = hashlib.sha256(json.dumps(key).encode()).hexdigest()[:24]
         return dict(kind="question", title=old["title"],
                     body=old["note"] + "\n\n**Recommendation** " + old["recommendation"],
+                    blocking="holds-up", holdsUp=[old["task"]],
                     answerTo=old["owner"], dedupeKey="project-task-" + digest,
                     subjectVersion=str(old["revision"]))
     else:

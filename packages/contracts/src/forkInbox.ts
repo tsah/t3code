@@ -36,9 +36,8 @@ export const ForkInboxStatus = Schema.Literals([
 export type ForkInboxStatus = typeof ForkInboxStatus.Type;
 
 /**
- * What a card is about, which sets its place in the Inbox and how it notifies. First on top:
- * report (a status report to read first), then login, merge, alert, design, decision, info. A card
- * without one takes it from its kind.
+ * What a card is about, which sets how it notifies and, with `blocking`, its place in the Inbox
+ * (see `forkInboxGroupOf`). A card without one takes it from its kind.
  */
 export const ForkInboxCategory = Schema.Literals([
   "report",
@@ -51,6 +50,7 @@ export const ForkInboxCategory = Schema.Literals([
 ]);
 export type ForkInboxCategory = typeof ForkInboxCategory.Type;
 
+/** Which of two equally old cards comes first. */
 export const FORK_INBOX_CATEGORY_RANK: Readonly<Record<ForkInboxCategory, number>> = {
   report: 0,
   login: 1,
@@ -67,6 +67,41 @@ export const forkInboxCategoryOf = (item: {
   readonly category: ForkInboxCategory | null;
 }): ForkInboxCategory =>
   item.category ?? (item.kind === "login" ? "login" : item.kind === "info" ? "info" : "decision");
+
+/**
+ * What waits for the user's answer, as the poster states it. `stopped`: the poster cannot go on.
+ * `holds-up`: it goes on, but the work named in `holdsUp` waits. `nothing`: nothing waits.
+ */
+export const ForkInboxBlocking = Schema.Literals(["stopped", "holds-up", "nothing"]);
+export type ForkInboxBlocking = typeof ForkInboxBlocking.Type;
+
+/** Categories whose cards must state what waits on them. */
+export const FORK_INBOX_BLOCKING_CATEGORIES: ReadonlySet<ForkInboxCategory> = new Set([
+  "merge",
+  "design",
+  "decision",
+]);
+
+/** What waits on a card; one posted before `blocking` existed is read from its `holdsUp`. */
+export const forkInboxBlockingOf = (item: {
+  readonly blocking: ForkInboxBlocking | null;
+  readonly holdsUp: ReadonlyArray<string>;
+}): ForkInboxBlocking => item.blocking ?? (item.holdsUp.length > 0 ? "holds-up" : "nothing");
+
+/**
+ * The order of the Inbox: `first` (reports, sign-ins, alerts), then agents stopped on the user,
+ * then cards holding up work, then cards nothing waits on, then notes.
+ */
+export const FORK_INBOX_GROUPS = ["first", "stopped", "holds-up", "nothing", "info"] as const;
+export type ForkInboxGroup = (typeof FORK_INBOX_GROUPS)[number];
+
+export const forkInboxGroupOf = (
+  item: Parameters<typeof forkInboxCategoryOf>[0] & Parameters<typeof forkInboxBlockingOf>[0],
+): ForkInboxGroup => {
+  const category = forkInboxCategoryOf(item);
+  if (category === "info") return "info";
+  return FORK_INBOX_BLOCKING_CATEGORIES.has(category) ? forkInboxBlockingOf(item) : "first";
+};
 
 /** How risky a change is, as the poster judges it. */
 export const ForkInboxRiskLevel = Schema.Literals(["LOW", "MEDIUM", "HIGH"]);
@@ -243,8 +278,10 @@ export const ForkInboxItem = Schema.Struct({
   dedupeKey: Schema.NullOr(Schema.String),
   /** The card this one replaced. */
   supersedes: Schema.NullOr(Schema.String),
-  /** What waits on this card, most important first. More waiting sorts it earlier. */
+  /** What waits on this card, most important first. */
   holdsUp: Schema.Array(Schema.String),
+  /** Null: not stated (see `forkInboxBlockingOf`). */
+  blocking: Schema.NullOr(ForkInboxBlocking).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   /** Other threads the card is about (such as the worker a manager posts for). */
   aboutThreadIds: Schema.Array(ThreadId).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   /**
@@ -268,11 +305,19 @@ export const ForkInboxItem = Schema.Struct({
 });
 export type ForkInboxItem = typeof ForkInboxItem.Type;
 
+/**
+ * The work a card belongs to, so cards on it are listed together: the manager thread its poster
+ * was launched under, or the card's area. `key` is unique within one environment.
+ */
+export const ForkInboxTopic = Schema.Struct({ key: Schema.String, label: Schema.String });
+export type ForkInboxTopic = typeof ForkInboxTopic.Type;
+
 /** A card as the user's app lists it: with the environment it lives on. */
 export const ForkInboxEntry = Schema.Struct({
   environmentId: EnvironmentId,
   environmentLabel: Schema.String,
   item: ForkInboxItem,
+  topic: Schema.NullOr(ForkInboxTopic).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
 });
 export type ForkInboxEntry = typeof ForkInboxEntry.Type;
 
@@ -314,6 +359,8 @@ export const ForkInboxPostInput = Schema.Struct({
   /** A card id this one replaces; that card closes as `superseded`. */
   supersedes: Schema.optional(TrimmedNonEmptyString),
   holdsUp: Schema.optional(Schema.Array(Schema.String)),
+  /** Merge, design and decision cards need this or a `holdsUp`. */
+  blocking: Schema.optional(ForkInboxBlocking),
   /** Threads the card is about besides the poster and answer thread. */
   aboutThreads: Schema.optional(Schema.Array(ThreadId)),
   /** Subjects besides those read from aboutThreads, links, area and task. */
@@ -338,6 +385,7 @@ export const ForkInboxUpdateInput = Schema.Struct({
   links: Schema.optional(Schema.Array(ForkInboxLink)),
   login: Schema.optional(Schema.NullOr(ForkInboxLogin)),
   holdsUp: Schema.optional(Schema.Array(Schema.String)),
+  blocking: Schema.optional(ForkInboxBlocking),
   /** Added to the card's subjects. */
   subjects: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   subjectVersion: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),

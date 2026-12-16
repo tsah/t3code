@@ -51,7 +51,7 @@ const cardBodyHint =
 const InboxPostTool = Tool.make("t3_inbox_post", {
   ...shared,
   description:
-    "Post a card to the user's Inbox for something only the user can decide or do. kind: decision (pick an option), question, login (sign-in link and code), info (FYI). category sets its place and push: report (a status report, sorted first; a repost under its dedupeKey replaces it and pushes again), login, merge, alert push at once; design, decision push in a batch at most every 30 min; info never (default from kind). The user's pick comes back to `answerTo` (default: this thread) as the user's own message: `[T3 Inbox] <title>: <option label>`, their comment, the card's content when `answerTo` did not post it, then `(Inbox card <id> · option: <id>)`. A dismissal comes back as `set aside`: stop waiting on it. An open card with the same `dedupeKey`, or category and a shared subject (aboutThreads, PR/Linear links, ticket keys, `subjects`), is updated instead; if the user closed one in the last 7 days, nothing is posted and that card returns with `suppressed: true`. Returns the card; check it later with t3_inbox_get.",
+    "Post a card to the user's Inbox for something only the user can decide or do. kind: decision (pick an option), question, login (sign-in link and code), info (FYI). category sets its push, and with `blocking` its place: report (a status report, sorted first; a repost under its dedupeKey replaces it and pushes again), login, merge, alert push at once; design, decision push in a batch at most every 30 min; info never (default from kind). The user's pick comes back to `answerTo` (default: this thread) as the user's own message: `[T3 Inbox] <title>: <option label>`, their comment, the card's content when `answerTo` did not post it, then `(Inbox card <id> · option: <id>)`. A dismissal comes back as `set aside`: stop waiting on it. An open card with the same `dedupeKey`, or category and a shared subject (aboutThreads, PR/Linear links, ticket keys, `subjects`), is updated instead; if the user closed one in the last 7 days, nothing is posted and that card returns with `suppressed: true`. Returns the card; check it later with t3_inbox_get.",
   parameters: Schema.Struct({
     kind: ForkInboxPostInput.fields.kind,
     category: ForkInboxPostInput.fields.category,
@@ -89,7 +89,11 @@ const InboxPostTool = Tool.make("t3_inbox_post", {
       description: "A card id this replaces.",
     }),
     holdsUp: Schema.optional(Schema.Array(Schema.String)).annotate({
-      description: "What waits on this card; more sorts it earlier.",
+      description: "What waits on this card.",
+    }),
+    blocking: ForkInboxPostInput.fields.blocking.annotate({
+      description:
+        "merge/design/decision (required): stopped (this thread cannot go on without the answer), holds-up (name what waits in holdsUp), or nothing. Sorts the card, so say what is true.",
     }),
     aboutThreads: Schema.optional(Schema.Array(ThreadId)).annotate({
       description:

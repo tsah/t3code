@@ -35,6 +35,7 @@ class ProjectLedger(unittest.TestCase):
         card = self.ledger("card", "a")
         self.assertEqual(card["answerTo"], "owner")
         self.assertIn("Cache?", card["body"])
+        self.assertEqual((card["blocking"], card["holdsUp"]), ("holds-up", ["a"]))
         self.assertEqual(card, self.ledger("card", "a"))
         self.ledger("record", "a", "3", "active", "User declined")
         self.ledger("card", "a", error="waiting")

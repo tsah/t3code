@@ -73,14 +73,14 @@ describe("focus", () => {
     expect(settledOrder(order, [row("urgent")])).toEqual(["urgent"]);
   });
 
-  it("puts thread questions after urgent cards and before decisions", () => {
-    const card = (category: "merge" | "decision") => ({
+  it("puts thread questions after alerts and before every other card", () => {
+    const card = (category: "alert" | "merge") => ({
       ...row(category),
       entry: entry(category, { category }),
     });
     expect(
-      withQuestions([card("merge"), card("decision")], [row("question")]).map(({ key }) => key),
-    ).toEqual(["merge", "question", "decision"]);
+      withQuestions([card("alert"), card("merge")], [row("question")]).map(({ key }) => key),
+    ).toEqual(["alert", "question", "merge"]);
   });
 });
 

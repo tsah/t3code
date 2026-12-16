@@ -10,6 +10,7 @@ import {
   type ForkInboxEntry,
   type ForkInboxCategory,
   forkInboxCategoryOf,
+  forkInboxGroupOf,
   type ForkInboxDismissReason,
   type ForkInboxItem,
   MessageId,
@@ -225,6 +226,7 @@ function CardRow({
   focused: boolean;
   onFocus: () => void;
 }) {
+  const gt = useGT();
   const statusLabel = useStatusLabel();
   const { item } = entry;
   const open = item.status === "open";
@@ -242,9 +244,14 @@ function CardRow({
       <span className="min-w-0 flex-1">
         <span className="block truncate">{inboxTitle(item)}</span>
         <span className="block truncate text-muted-foreground text-xs">
-          {entry.environmentLabel}
-          {open ? null : ` · ${statusLabel(item.status)}`}
-          {open && item.holdsUp.length > 0 ? ` · ${item.holdsUp.join(", ")}` : null}
+          {[
+            open && forkInboxGroupOf(item) === "stopped" ? gt`Agent stopped` : null,
+            ...(open ? item.holdsUp : []),
+            entry.topic?.label ?? entry.environmentLabel,
+            open ? null : statusLabel(item.status),
+          ]
+            .filter((part) => part !== null)
+            .join(" · ")}
         </span>
       </span>
     </button>
@@ -370,7 +377,11 @@ export function CardDetail({
                 ? kindLabel(item.kind)
                 : categoryLabel(item.category)}
           </Badge>
+          {open && forkInboxGroupOf(item) === "stopped" ? (
+            <Badge variant="warning">{gt`Agent stopped`}</Badge>
+          ) : null}
           <span>{entry.environmentLabel}</span>
+          {entry.topic === null ? null : <span className="truncate">{entry.topic.label}</span>}
           <span>{formatRelativeTimeLabel(item.createdAt)}</span>
           {open ? null : <Badge variant="secondary">{statusLabel(item.status)}</Badge>}
         </div>
@@ -1420,9 +1431,7 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
               ) : focused === null ? (
                 <div className="flex flex-col items-center gap-2 py-16 text-center text-muted-foreground">
                   <InboxIcon className="size-8" />
-                  <p>
-                    <T>Nothing needs you.</T>
-                  </p>
+                  <p>{list === null ? <T>Loading cards…</T> : <T>Nothing needs you.</T>}</p>
                 </div>
               ) : (
                 <>

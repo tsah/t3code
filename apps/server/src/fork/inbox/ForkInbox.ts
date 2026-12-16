@@ -19,6 +19,7 @@ import {
   ForkInboxItem,
   ForkInboxRefusedError,
   type ForkInboxReplyIn,
+  ForkInboxTopic,
   MessageId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -35,16 +36,18 @@ import * as ThreadManagementService from "../../orchestration-v2/ThreadManagemen
 import * as PeerMcpClient from "../../peer/PeerMcpClient.ts";
 import * as PeerLinks from "../../peer/PeerLinks.ts";
 import * as ForkChildBatch from "../ForkChildBatch.ts";
+import * as ForkThreadLinks from "../ForkThreadLinks.ts";
 import { ForkInboxStore } from "./ForkInboxStore.ts";
 import {
   answerMessageText,
   safeComment,
   cardThreads,
-  compareEntries,
   discussionWentIdle,
   dismissalNotice,
   isoAt,
   isThreadDone,
+  sortEntries,
+  topicThread,
 } from "./inboxLogic.ts";
 
 const PEER_TIMEOUT_MS = 5_000;
@@ -61,7 +64,11 @@ export const storeOrFail = Effect.serviceOption(ForkInboxStore).pipe(
 );
 
 const decodePeerItems = Schema.decodeUnknownOption(
-  Schema.Struct({ items: Schema.Array(ForkInboxItem) }),
+  Schema.Struct({
+    items: Schema.Array(ForkInboxItem),
+    // Absent from a linked machine on an older build.
+    topics: Schema.optional(Schema.Record(Schema.String, ForkInboxTopic)),
+  }),
 );
 const decodePeerAnswer = Schema.decodeUnknownOption(Schema.Struct({ item: ForkInboxItem }));
 const decodePeerRefusal = Schema.decodeUnknownOption(
@@ -382,33 +389,69 @@ const peers = Effect.gen(function* () {
   return names.map((name) => ({ environmentId: name.environmentId, label: name.label }));
 });
 
-const peerRequest = Effect.fn("ForkInbox.peerRequest")(function* (
-  environmentId: EnvironmentId,
-  route: string,
-  init: { readonly method: "GET" | "POST"; readonly body?: unknown },
+const peerRequest = Effect.fn("ForkInbox.peerRequest")(
+  function* (
+    environmentId: EnvironmentId,
+    route: string,
+    init: { readonly method: "GET" | "POST"; readonly body?: unknown },
+  ) {
+    const links = yield* Effect.serviceOption(PeerLinks.PeerLinks);
+    if (links._tag === "None") return yield* Effect.fail("no_links" as const);
+    const resolved = yield* links.value
+      .resolve(environmentId)
+      .pipe(Effect.mapError(() => "unreachable" as const));
+    const client = yield* Effect.serviceOption(HttpClient.HttpClient);
+    if (client._tag === "None") return yield* Effect.fail("unreachable" as const);
+    const base = HttpClientRequest.make(init.method)(`${resolved.url}${route}`).pipe(
+      HttpClientRequest.bearerToken(resolved.token),
+    );
+    const request =
+      init.body === undefined
+        ? base
+        : yield* HttpClientRequest.bodyJson(base, init.body).pipe(
+            Effect.mapError(() => "unreachable" as const),
+          );
+    const response = yield* client.value
+      .execute(request)
+      .pipe(Effect.mapError(() => "unreachable" as const));
+    const json: unknown = yield* response.json.pipe(Effect.orElseSucceed(() => null));
+    return { status: response.status, json };
+  },
+  // Over the whole request: finding a sleeping machine's address can itself take long.
+  Effect.timeout(Duration.millis(PEER_TIMEOUT_MS)),
+  Effect.catchTags({ TimeoutError: () => Effect.fail("unreachable" as const) }),
+);
+
+/**
+ * The topic of each open card, by card id: the manager thread its poster was launched under, else
+ * the card's area.
+ */
+export const cardTopics = Effect.fn("ForkInbox.cardTopics")(function* (
+  items: ReadonlyArray<ForkInboxItem>,
 ) {
-  const links = yield* Effect.serviceOption(PeerLinks.PeerLinks);
-  if (links._tag === "None") return yield* Effect.fail("no_links" as const);
-  const resolved = yield* links.value
-    .resolve(environmentId)
-    .pipe(Effect.mapError(() => "unreachable" as const));
-  const client = yield* Effect.serviceOption(HttpClient.HttpClient);
-  if (client._tag === "None") return yield* Effect.fail("unreachable" as const);
-  const base = HttpClientRequest.make(init.method)(`${resolved.url}${route}`).pipe(
-    HttpClientRequest.bearerToken(resolved.token),
-  );
-  const request =
-    init.body === undefined
-      ? base
-      : yield* HttpClientRequest.bodyJson(base, init.body).pipe(
-          Effect.mapError(() => "unreachable" as const),
-        );
-  const response = yield* client.value.execute(request).pipe(
-    Effect.timeout(Duration.millis(PEER_TIMEOUT_MS)),
-    Effect.mapError(() => "unreachable" as const),
-  );
-  const json: unknown = yield* response.json.pipe(Effect.orElseSucceed(() => null));
-  return { status: response.status, json };
+  const here = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
+  const target = yield* commentTarget(here);
+  const manager = target?.environmentId === here ? target.threadId : null;
+  const links = yield* Effect.serviceOption(ForkThreadLinks.ForkThreadLinks);
+  const rows =
+    links._tag === "None" ? [] : yield* links.value.list.pipe(Effect.orElseSucceed(() => []));
+  const parents = new Map(rows.map((row) => [row.childThreadId, row.parentThreadId]));
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const titles = new Map<ThreadId, string | null>();
+  const topics: Record<string, ForkInboxTopic> = {};
+  for (const item of items) {
+    if (item.status !== "open") continue;
+    const thread = topicThread(item, parents, manager);
+    if (thread !== null && !titles.has(thread)) {
+      const shell = yield* threads.getThreadShell(thread).pipe(Effect.orElseSucceed(() => null));
+      titles.set(thread, shell?.title ?? null);
+    }
+    const title = thread === null ? null : titles.get(thread);
+    if (thread !== null && title) topics[item.id] = { key: `thread:${thread}`, label: title };
+    else if (item.area !== null)
+      topics[item.id] = { key: `area:${item.area.toLowerCase()}`, label: item.area };
+  }
+  return topics;
 });
 
 /** This environment's cards and every linked environment's, sorted for review. */
@@ -417,10 +460,12 @@ export const listEntries = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const descriptor = yield* environment.getDescriptor;
   const local = yield* store.list.pipe(Effect.orDie);
+  const topics = yield* cardTopics(local);
   const entries: Array<ForkInboxEntry> = local.map((item) => ({
     environmentId: descriptor.environmentId,
     environmentLabel: descriptor.label,
     item,
+    topic: topics[item.id] ?? null,
   }));
   const unreachable: Array<string> = [];
   const remote = yield* Effect.forEach(
@@ -445,11 +490,15 @@ export const listEntries = Effect.gen(function* () {
       continue;
     }
     for (const item of decoded.value.items) {
-      entries.push({ environmentId: peer.environmentId, environmentLabel: peer.label, item });
+      entries.push({
+        environmentId: peer.environmentId,
+        environmentLabel: peer.label,
+        item,
+        topic: decoded.value.topics?.[item.id] ?? null,
+      });
     }
   }
-  entries.sort(compareEntries);
-  return { entries, unreachable };
+  return { entries: sortEntries(entries, yield* Clock.currentTimeMillis), unreachable };
 }).pipe(Effect.withSpan("ForkInbox.listEntries"));
 
 /** Body of `fork.inbox.answer`: answers here, or on the linked environment holding the card. */
