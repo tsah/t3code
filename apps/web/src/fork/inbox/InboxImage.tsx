@@ -24,12 +24,10 @@ export function isInboxImage(entry: ForkInboxEntry, fetchUrl: string) {
 export function InboxImage({
   entry,
   url,
-  alt,
   children,
 }: {
   entry: ForkInboxEntry;
   url: string;
-  alt: string;
   children: (src: string) => ReactNode;
 }) {
   const environmentId = useAtomValue(localEnvironmentIdAtom);
@@ -43,11 +41,6 @@ export function InboxImage({
           }),
         ),
   );
-  return image ? (
-    children(image)
-  ) : (
-    <a href={url} target="_blank" rel="noreferrer">
-      {alt || url}
-    </a>
-  );
+  // Without the server's copy, the browser loads it: a public image needs no sign-in.
+  return children(image ?? url);
 }

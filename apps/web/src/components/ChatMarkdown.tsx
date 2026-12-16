@@ -1970,9 +1970,10 @@ const CHAT_MARKDOWN_COMPONENTS = {
       isInboxImage(inboxEntry, hostMediaUrl)
     ) {
       return (
-        <InboxImage entry={inboxEntry} url={directUri} alt={altText}>
+        <InboxImage entry={inboxEntry} url={directUri}>
           {(src) => (
             <ChatMarkdownImage
+              key={src}
               src={src}
               alt={altText}
               copyMarkdown={copyMarkdown}

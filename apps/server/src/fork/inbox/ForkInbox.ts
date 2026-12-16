@@ -480,6 +480,8 @@ const heldAnswer = (environmentId: EnvironmentId, item: ForkInboxItem) =>
   item.status === "open"
     ? (heldAnswers.get(heldKey(environmentId, item.id))?.answer ?? null)
     : null;
+
+/** An image in a card here, read with this machine's GitHub sign-in; null when it cannot be. */
 export const localImage = Effect.fn("ForkInbox.localImage")(
   function* (input: { id: string; url: string }) {
     const store = yield* storeOrFail;

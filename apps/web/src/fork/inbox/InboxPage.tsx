@@ -890,23 +890,25 @@ function CardAnnotate({
   const { item } = entry;
   const text = item.body.trim() !== "" ? item.body : item.title;
   return (
-    <AnnotateSurface
-      draftKey={annotateDraftKey(entry)}
-      replies={[{ messageId: MessageId.make(`fork-inbox-card:${item.id}`), text }]}
-      initialMessageId={null}
-      environmentId={entry.environmentId}
-      title={gt`Annotate card: ${{ title: item.title }}`}
-      emptyText=""
-      onClose={onClose}
-      onFinish={(annotations, primary) => {
-        onSend(annotations, primary);
-        return true;
-      }}
-      sendLabel={gt`Reply in the thread`}
-      sendHint={gt`send; the reply comes in the thread, which opens`}
-      secondaryLabel={gt`Reply on a card`}
-      secondaryHint={gt`send; the reply comes on a new card`}
-    />
+    <InboxImageContext value={entry}>
+      <AnnotateSurface
+        draftKey={annotateDraftKey(entry)}
+        replies={[{ messageId: MessageId.make(`fork-inbox-card:${item.id}`), text }]}
+        initialMessageId={null}
+        environmentId={entry.environmentId}
+        title={gt`Annotate card: ${{ title: item.title }}`}
+        emptyText=""
+        onClose={onClose}
+        onFinish={(annotations, primary) => {
+          onSend(annotations, primary);
+          return true;
+        }}
+        sendLabel={gt`Reply in the thread`}
+        sendHint={gt`send; the reply comes in the thread, which opens`}
+        secondaryLabel={gt`Reply on a card`}
+        secondaryHint={gt`send; the reply comes on a new card`}
+      />
+    </InboxImageContext>
   );
 }
 

@@ -31,6 +31,8 @@ const result = cache.get(key) ?? (await database.lookup(key));
 ```
 ````
 
+An image from a private GitHub repository shows when the card also links a pull request of that repository. The machine holding the card loads it with its own GitHub sign-in, so it works from your other machines too, over a full-access link. PNG, JPEG, GIF and WebP up to 4 MB.
+
 ## Where the reply comes
 
 A comment asks the agent something, so you choose where it answers. **Reply in the thread** (`Enter`, or `⌘/Ctrl+Enter` in the comment box) opens the thread and tells the agent you will read its answer there and it should post no new card. **Reply on a card** (`Shift+Enter`) keeps you in the Inbox and tells the agent you are not following the thread: it should do what the comment asks, then post the result on a new card with the same `dedupeKey`. The message says which, and the card's `resolution.replyIn` records it (`thread`, `card`, or null for an answer without a comment), as `t3 inbox get --json` and `t3 inbox list --json` show. Every open card accepts a comment without a choice, including reports, sign-ins and info cards. Press `c` to write one. Comments go to the first active thread among the answer thread, the source and the threads the card is about. If none is available, they go to [your configured manager](./fork-agent-setup.md#route-comments-to-your-manager). Without a destination the card stays open. The app opens the actual recipient when you choose a thread reply. A failed send leaves your draft and card open. Got it and Read send nothing. Dismissing a decision, question or sign-in tells its thread to stop waiting, see [Dismissing](#dismissing).
