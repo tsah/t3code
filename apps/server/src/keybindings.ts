@@ -134,6 +134,13 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
     rule: defaultKeybinding("usage.period.quarter", "mod+alt+4"),
     replaceAlongsideWith: defaultKeybinding("usage.period.quarter", "mod+shift+4"),
   },
+  // Fork-only: earlier fork builds saved their own Escape rule, which hides upstream's.
+  {
+    id: "fork:thread.stop:escape",
+    alongside: { key: "escape", command: "thread.stop", when: "composerFocus && turnRunning" },
+    rule: defaultKeybinding("thread.stop", "escape"),
+    replaceAlongsideWith: defaultKeybinding("thread.stop", "escape"),
+  },
 ];
 
 function keybindingShortcutContext(rule: KeybindingRule): string | null {
@@ -607,7 +614,9 @@ const make = Effect.gen(function* () {
             appendedReplacements.find((late) => isSameKeybindingRule(entry, late.alongside))
               ?.replaceAlongsideWith ?? entry,
         );
-        yield* writeConfigAtomically([...defaultsToAppend, ...updatedConfig]);
+        // Fork-only: a rule that replaced a saved one in place is not added a second time.
+        const added = defaultsToAppend.filter((rule) => !updatedConfig.includes(rule));
+        yield* writeConfigAtomically([...added, ...updatedConfig]);
       }
       const settledLateDefaults = pendingLateDefaults.filter(
         (late) => !skippedDefaults.includes(late.rule),

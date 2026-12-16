@@ -17,7 +17,6 @@ This is a fork of [T3 Code](https://github.com/pingdotgg/t3code) that adds tools
 | [Inbox](#inbox)                                   | One page for everything agents need from you: decisions, merges, sign-ins, alerts. Answer from the app or your phone. | `mod+i`; `t3_inbox_*` tools; `t3 inbox` CLI          |
 | [Annotate replies](#annotate-replies)             | Mark lines of a reply from the keyboard, add notes, and send them all back as one message.                            | `mod+y`                                              |
 | [Thread lineage](#thread-lineage)                 | A full-screen tree of every thread on every linked machine: who started whom, and what needs you first.               | `mod+k` (the command palette moves to `mod+shift+y`) |
-| [Escape stops the turn](#escape-stops-the-turn)   | `Esc` in the composer stops the running turn.                                                                         | `thread.stop`, default `Esc`                         |
 | [Pinned page](#pinned-page)                       | One page you pin, such as a status page, opens in the thread's browser with one key.                                  | `mod+alt+p`; `forkPinnedPageUrl`                     |
 | [Launched threads](#launched-threads)             | Threads an agent launches remember their parent, keep running when it stops, and report back when they finish.        | `t3_thread_launch`, `notifyParent`                   |
 | [Usage-limit takeover](#usage-limit-takeover)     | When a thread hits a usage limit, it moves to your next account and carries on.                                       | Settings → Usage-limit takeover; `forkUsageTakeover` |
@@ -42,12 +41,6 @@ Code: `apps/web/src/fork/annotate`. Docs: [Annotate replies](docs/user/annotate.
 `mod+k` opens a full-screen tree of your threads across every linked machine: launched threads under the thread that launched them, forks and subagents under theirs; by default it builds on upstream thread groups instead of launched links, and `G` switches back. Threads that need you come first, settled ones fold away, and you open any thread from the keyboard. The fork moves the command palette to `mod+shift+y`.
 
 Code: `apps/web/src/fork/lineage`. Docs: [Thread lineage](docs/user/lineage-view.md).
-
-## Escape stops the turn
-
-`Esc` in the composer stops the running turn, unless an open menu, the find bar or a held send takes that `Esc` first. Rebind or unbind `thread.stop` in Settings → Keybindings.
-
-Code: `apps/web/src/fork/escStop`. Docs: [Escape stops the turn](docs/user/escape-stops-turn.md).
 
 ## Pinned page
 
