@@ -91,7 +91,9 @@ import {
   focusedRow,
   type InboxRow,
   isAnswerable,
+  isHeld,
   keyAction,
+  lastHeld,
   nextOpenAfter,
   settledOrder,
   splitByOrder,
@@ -100,6 +102,8 @@ import {
 } from "./inboxView";
 
 const PRESENCE_INTERVAL_MS = 20_000;
+/** Just after the server sends a held answer. */
+const HELD_REFRESH_MS = 13_000;
 
 function KindIcon({ item, className }: { item: ForkInboxItem; className?: string }) {
   const { kind } = item;
@@ -910,6 +914,46 @@ export function InboxPage() {
   );
 }
 
+/** The last answer, while it can still be taken back. */
+function HeldAnswerBar({
+  entry,
+  count,
+  onUndo,
+}: {
+  entry: ForkInboxEntry;
+  count: number;
+  onUndo: () => void;
+}) {
+  const gt = useGT();
+  const { held, item } = entry;
+  const option = item.options.find((candidate) => candidate.id === held?.optionId);
+  const what =
+    held?.action === "dismiss"
+      ? gt`Dismissed`
+      : held?.action === "skip"
+        ? gt`Skipped`
+        : (option?.label ?? gt`Comment`);
+  return (
+    <div role="status" className="shrink-0 border-t bg-background pb-safe">
+      <div className="flex items-center gap-3 px-4 py-2 text-sm">
+        <p className="min-w-0 flex-1 truncate">
+          <span className="font-medium">{what}</span>
+          <span className="text-muted-foreground"> · {inboxTitle(item)}</span>
+        </p>
+        {count > 1 ? (
+          <span className="shrink-0 text-muted-foreground text-xs">
+            {gt`${{ count: count - 1 }} more`}
+          </span>
+        ) : null}
+        <Button variant="outline" size="sm" onClick={onUndo}>
+          <T>Undo</T>
+          <Kbd>u</Kbd>
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: EnvironmentId }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -958,10 +1002,12 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
   const pageRef = useRef<HTMLDivElement | null>(null);
 
   const openEntries = entries.filter(
-    (entry) => entry.item.status === "open" && !isSnoozed(entry.item, nowMs),
+    (entry) => entry.item.status === "open" && !isHeld(entry) && !isSnoozed(entry.item, nowMs),
   );
+  const heldEntry = lastHeld(entries);
+  const heldCount = entries.filter(isHeld).length;
   const snoozedEntries = entries.filter(
-    (entry) => entry.item.status === "open" && isSnoozed(entry.item, nowMs),
+    (entry) => entry.item.status === "open" && !isHeld(entry) && isSnoozed(entry.item, nowMs),
   );
   const closedEntries = entries.filter((entry) => entry.item.status !== "open");
   const cardRow = (entry: ForkInboxEntry) => ({
@@ -1029,6 +1075,16 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
     return next;
   };
 
+  // An answer that could not be sent is filled in again.
+  const failed = (entry: ForkInboxEntry) => (entry.held?.error == null ? null : entry.held);
+  const pickOf = (entry: ForkInboxEntry) =>
+    picks.get(entryKey(entry)) ?? failed(entry)?.optionId ?? null;
+  const commentOf = (entry: ForkInboxEntry) =>
+    comments.get(entryKey(entry)) ?? failed(entry)?.comment ?? "";
+
+  const refreshList = () =>
+    appAtomRegistry.refresh(forkInboxList({ environmentId: localEnvironmentId, input: {} }));
+
   const run = async (
     entry: ForkInboxEntry,
     action: "answer" | "skip" | "dismiss",
@@ -1040,12 +1096,14 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
     } = {},
   ) => {
     const key = entryKey(entry);
-    const optionId = picks.get(key);
-    const comment = [comments.get(key) ?? "", options.annotations ?? ""]
+    const optionId = pickOf(entry);
+    const comment = [commentOf(entry), options.annotations ?? ""]
       .filter((part) => part.trim() !== "")
       .join("\n\n");
     const option = entry.item.options.find((candidate) => candidate.id === optionId) ?? null;
     if (action === "answer" && answerBlocker(entry.item, option, comment) !== null) return;
+    // A comment taken to its thread goes at once: the user is there to read the reply.
+    const opensThread = action === "answer" && options.openThread === true && comment.trim() !== "";
     setBusyKey(key);
     setErrors((current) => setIn(current, key, undefined));
     const result = await answerCommand({
@@ -1054,6 +1112,7 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
         environmentId: entry.environmentId,
         id: entry.item.id,
         action,
+        ...(opensThread ? {} : { hold: true }),
         // A pick of a button the poster has since removed is dropped, not sent.
         ...(action === "answer" && option !== null ? { optionId: option.id } : {}),
         ...(action !== "dismiss" && comment.trim() !== "" ? { comment } : {}),
@@ -1077,7 +1136,9 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
       setComments((current) => setIn(current, key, undefined));
       setRecordKeys((current) => setIn(current, key, undefined));
       if (options.annotations !== undefined) discardAnnotations(annotateDraftKey(entry));
-      const destination = result.value.item.resolution?.deliveredTo;
+      // The server sends the held answer by then; the list says whether that worked.
+      if (!opensThread) window.setTimeout(refreshList, HELD_REFRESH_MS);
+      const destination = result.value.item?.resolution?.deliveredTo;
       if (options.openThread === true && destination) {
         openThread(destination.environmentId, destination.threadId);
       } else {
@@ -1089,6 +1150,25 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
       );
     }
     appAtomRegistry.refresh(forkInboxList({ environmentId: localEnvironmentId, input: {} }));
+  };
+
+  /** Takes back an answer that has not been sent yet, and fills it in on its card again. */
+  const undo = async (entry: ForkInboxEntry) => {
+    const { held } = entry;
+    if (held === null) return;
+    const key = entryKey(entry);
+    const result = await answerCommand({
+      environmentId: localEnvironmentId,
+      input: { environmentId: entry.environmentId, id: entry.item.id, action: "undo" },
+    });
+    if (result._tag === "Success") {
+      setPicks((current) => setIn(current, key, held.optionId ?? undefined));
+      setComments((current) => setIn(current, key, held.comment ?? undefined));
+      setOrder((current) => (current.includes(key) ? current : [...current, key]));
+      setFocusKey(key);
+    }
+    refreshList();
+    pageRef.current?.focus();
   };
 
   const pick = (key: string, optionId: string) =>
@@ -1266,6 +1346,11 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
       if (fresh.length > 0) showNew();
       return;
     }
+    if (action.type === "undo") {
+      event.preventDefault();
+      if (heldEntry !== null) void undo(heldEntry);
+      return;
+    }
     if (focusedQuestion !== null) {
       // The question panel takes the digits itself.
       if (action.type === "comment") {
@@ -1438,9 +1523,9 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
                   <CardDetail
                     key={focusedKey}
                     entry={focused}
-                    selectedOptionId={picks.get(entryKey(focused)) ?? null}
-                    comment={comments.get(entryKey(focused)) ?? ""}
-                    error={errors.get(entryKey(focused)) ?? null}
+                    selectedOptionId={pickOf(focused)}
+                    comment={commentOf(focused)}
+                    error={errors.get(entryKey(focused)) ?? focused.held?.error ?? null}
                     busy={busyKey === entryKey(focused)}
                     commentRef={commentRef}
                     onPick={(optionId) => pick(entryKey(focused), optionId)}
@@ -1480,8 +1565,8 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
                   j/k scroll · Page Up/Down page · Ctrl+U/D half page · h/l previous/next card · 1–9
                   pick · c comment · Enter send (with a comment, the reply comes in the thread,
                   which opens) · Shift+Enter send, reply on a card · a annotate · r keep on record ·
-                  z snooze · s skip · d dismiss · n show new · o open thread · g open login page · b
-                  card list
+                  z snooze · s skip · d dismiss · u undo · n show new · o open thread · g open login
+                  page · b card list
                 </T>
               </p>
             </div>
@@ -1577,6 +1662,9 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
           </aside>
         </div>
       </div>
+      {heldEntry !== null ? (
+        <HeldAnswerBar entry={heldEntry} count={heldCount} onUndo={() => void undo(heldEntry)} />
+      ) : null}
       {annotating !== null ? (
         <CardAnnotate
           key={annotatingKey}

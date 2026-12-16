@@ -11,7 +11,14 @@ import * as ThreadManagementService from "../../orchestration-v2/ThreadManagemen
 import { PeerMcpClient } from "../../peer/PeerMcpClient.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ForkChildBatch from "../ForkChildBatch.ts";
-import { answerLocal, closeCardsOfDoneThreads, discussionIdle } from "./ForkInbox.ts";
+import {
+  ANSWER_HOLD,
+  answerForRpc,
+  answerLocal,
+  closeCardsOfDoneThreads,
+  discussionIdle,
+  listEntries,
+} from "./ForkInbox.ts";
 import { ForkInboxStore, layer as storeLayer } from "./ForkInboxStore.ts";
 
 const worker = ThreadId.make("thread:worker");
@@ -238,6 +245,58 @@ it.effect(
     }).pipe(Effect.provide(Layer.merge(freshStore(), threadsLayer(sends, failSend))));
   },
 );
+
+it.effect("a held answer goes out after the wait unless it is undone or the card changed", () => {
+  const sends: Array<Record<string, unknown>> = [];
+  const environmentId = EnvironmentId.make("local");
+  const here = Layer.succeed(ServerEnvironment, {
+    getEnvironmentId: Effect.succeed(environmentId),
+    getDescriptor: Effect.succeed({ environmentId, label: "puffin" }),
+  } as unknown as ServerEnvironment["Service"]);
+  return Effect.gen(function* () {
+    const store = yield* ForkInboxStore;
+    const card = yield* store.post({
+      post: decision,
+      sourceThreadId: worker,
+      answerToThreadId: worker,
+    });
+    const input = { environmentId, id: card.id };
+    const answer = { ...input, action: "answer", hold: true } as const;
+    const held = Effect.map(listEntries, ({ entries }) => entries[0]?.held ?? null);
+    const status = Effect.map(store.get(card.id), (item) => item?.status);
+
+    yield* answerForRpc({ ...answer, optionId: "merge" });
+    expect(yield* held).toMatchObject({ action: "answer", optionId: "merge", error: null });
+    expect(yield* status).toBe("open");
+    const second = yield* answerForRpc({ ...answer, optionId: "reject" }).pipe(Effect.flip);
+    expect(second.reason).toBe("closed");
+    yield* TestClock.adjust("5 seconds");
+    yield* answerForRpc({ ...input, action: "undo" });
+    expect(yield* held).toBe(null);
+
+    // The first answer's time passes while this one still waits.
+    yield* answerForRpc({ ...answer, optionId: "reject", comment: "Not yet." });
+    yield* TestClock.adjust("8 seconds");
+    expect(sends).toHaveLength(0);
+    yield* store.update({ id: card.id, body: "Rebased." });
+    yield* TestClock.adjust("4 seconds");
+    expect(sends).toHaveLength(0);
+    expect(yield* held).toMatchObject({
+      comment: "Not yet.",
+      error: expect.stringContaining("changed"),
+    });
+
+    yield* answerForRpc({ ...answer, optionId: "merge" });
+    yield* TestClock.adjust(ANSWER_HOLD);
+    expect(yield* status).toBe("answered");
+    expect(sends).toHaveLength(1);
+    const late = yield* answerForRpc({ ...input, action: "undo" }).pipe(Effect.flip);
+    expect(late.reason).toBe("closed");
+    expect(sends).toHaveLength(1);
+  }).pipe(
+    Effect.provide(Layer.mergeAll(freshStore(), threadsLayer(sends, { value: false }), here)),
+  );
+});
 
 it.effect("dismissed decisions tell their thread once, together; an info card tells nobody", () => {
   const sends: Array<Record<string, unknown>> = [];

@@ -79,12 +79,19 @@ Posters give `area`, `task` and `risk` instead of a title (`--area`, `--task`, `
 | `s`                 | Skip (the thread is told you skipped)                                                                 |
 | `d`                 | Dismiss any open card, including decisions; asks why, see [Dismissing](#dismissing)                   |
 | `r`                 | Keep the answer on record for the project                                                             |
+| `u`                 | Undo the last answer, within 12 seconds                                                               |
 | `n`                 | Show cards that arrived since                                                                         |
 | `o`                 | Open the card's thread                                                                                |
 | `g`                 | Open a login card's approval page                                                                     |
 | `b`                 | Show or hide the card list (on the right; hidden when the page opens)                                 |
 
 The card list opens on the right with `b` or the **Cards** button, and is hidden each time the page opens. It holds snoozed and recently closed cards, questions waiting in threads, and the phone notification settings. The card list and the card scroll separately.
+
+## Undo
+
+An answer, skip or dismissal is sent 12 seconds after you give it. Until then it shows at the bottom of the Inbox with **Undo** (`u`), which puts the card back with your pick and comment filled in. Press it again to take back the one before. You can close the app meanwhile; your server still sends the answer. Agents see the card as open until then. If sending fails, or the card changed in those seconds, the card comes back and says why. If the server restarts first, the card is open again and nothing was sent.
+
+A comment you take to its thread (`Enter` with a comment) goes at once, and so does the answer to a question asked inside a thread.
 
 ## Snooze
 

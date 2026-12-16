@@ -100,6 +100,7 @@ const tick = Effect.fn("ForkInboxNotifier.tick")(function* (store: ForkInboxStor
     const category = forkInboxCategoryOf(entry.item);
     return (
       entry.item.status === "open" &&
+      entry.held === null &&
       (URGENT_CATEGORIES.has(category) || BATCHED_CATEGORIES.has(category)) &&
       !isSnoozed(entry.item, nowMs)
     );

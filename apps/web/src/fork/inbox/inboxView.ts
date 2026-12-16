@@ -110,6 +110,17 @@ export function inboxThread(entry: ForkInboxEntry) {
 export const isAnswerable = (item: ForkInboxItem): boolean =>
   item.status === "open" && (item.kind === "decision" || item.kind === "question");
 
+/** Whether the card's answer is on its way and can still be taken back. */
+export const isHeld = (entry: ForkInboxEntry): boolean =>
+  entry.item.status === "open" && entry.held !== null && entry.held.error === null;
+
+/** The held answer given last: the one Undo takes back. */
+export const lastHeld = (entries: ReadonlyArray<ForkInboxEntry>): ForkInboxEntry | null =>
+  entries
+    .filter(isHeld)
+    .toSorted((left, right) => (left.held?.heldAt ?? "").localeCompare(right.held?.heldAt ?? ""))
+    .at(-1) ?? null;
+
 /** Why the answer cannot be sent yet, or null when it can. */
 export function answerBlocker(
   item: ForkInboxItem,
@@ -138,6 +149,7 @@ export type InboxKeyAction =
   | { readonly type: "openLogin" }
   | { readonly type: "toggleList" }
   | { readonly type: "record" }
+  | { readonly type: "undo" }
   | { readonly type: "showNew" };
 
 /**
@@ -183,6 +195,8 @@ export function keyAction(input: PageKey): InboxKeyAction | null {
       return { type: "toggleList" };
     case "r":
       return { type: "record" };
+    case "u":
+      return { type: "undo" };
     case "n":
       return { type: "showNew" };
   }
@@ -194,7 +208,10 @@ export function keyAction(input: PageKey): InboxKeyAction | null {
 export const waitingCount = (entries: ReadonlyArray<ForkInboxEntry>, nowMs: number): number =>
   entries.filter(
     (entry) =>
-      entry.item.status === "open" && entry.item.kind !== "info" && !isSnoozed(entry.item, nowMs),
+      entry.item.status === "open" &&
+      entry.item.kind !== "info" &&
+      !isHeld(entry) &&
+      !isSnoozed(entry.item, nowMs),
   ).length;
 
 /** Whether the user put the card away and its time has not come yet. */

@@ -16,12 +16,14 @@ import {
   type ForkInboxAnswerAction,
   type ForkInboxDismissReason,
   type ForkInboxEntry,
+  type ForkInboxHeldAnswer,
   ForkInboxItem,
   ForkInboxRefusedError,
   type ForkInboxReplyIn,
   ForkInboxTopic,
   MessageId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as DateTime from "effect/DateTime";
@@ -77,6 +79,8 @@ const decodePeerRefusal = Schema.decodeUnknownOption(
     message: Schema.String,
   }),
 );
+
+const ALREADY_SENT = "That answer was already sent.";
 
 export interface AnswerInput {
   readonly id: string;
@@ -224,6 +228,7 @@ export const answerLocal = Effect.fn("ForkInbox.answerLocal")(function* (
   const store = yield* storeOrFail;
   const item = yield* store.get(input.id).pipe(Effect.orDie);
   if (item === null) return yield* refused("not_found", `No Inbox card ${input.id} here.`);
+  if (input.action === "undo") return yield* refused("closed", ALREADY_SENT);
   if (input.action === "record") {
     const record = input.record === true ? yield* recordFor(item) : null;
     return yield* store.setRecord({ id: item.id, record }).pipe(
@@ -454,6 +459,26 @@ export const cardTopics = Effect.fn("ForkInbox.cardTopics")(function* (
   return topics;
 });
 
+/** How long an answer can be taken back before it is sent. */
+export const ANSWER_HOLD = Duration.seconds(12);
+
+interface Held {
+  readonly answer: ForkInboxHeldAnswer;
+  readonly sending: boolean;
+}
+
+/**
+ * Answers waiting to be sent, and those that failed, by card. Kept in memory: after a restart the
+ * card is simply open again. Agents see the card as open until its answer goes out.
+ */
+const heldAnswers = new Map<string, Held>();
+const heldKey = (environmentId: EnvironmentId, id: string) => `${environmentId}:${id}`;
+
+const heldAnswer = (environmentId: EnvironmentId, item: ForkInboxItem) =>
+  item.status === "open"
+    ? (heldAnswers.get(heldKey(environmentId, item.id))?.answer ?? null)
+    : null;
+
 /** This environment's cards and every linked environment's, sorted for review. */
 export const listEntries = Effect.gen(function* () {
   const store = yield* storeOrFail;
@@ -466,6 +491,7 @@ export const listEntries = Effect.gen(function* () {
     environmentLabel: descriptor.label,
     item,
     topic: topics[item.id] ?? null,
+    held: heldAnswer(descriptor.environmentId, item),
   }));
   const unreachable: Array<string> = [];
   const remote = yield* Effect.forEach(
@@ -495,16 +521,17 @@ export const listEntries = Effect.gen(function* () {
         environmentLabel: peer.label,
         item,
         topic: decoded.value.topics?.[item.id] ?? null,
+        held: heldAnswer(peer.environmentId, item),
       });
     }
   }
   return { entries: sortEntries(entries, yield* Clock.currentTimeMillis), unreachable };
 }).pipe(Effect.withSpan("ForkInbox.listEntries"));
 
-/** Body of `fork.inbox.answer`: answers here, or on the linked environment holding the card. */
-export const answerForRpc = Effect.fn("ForkInbox.answerForRpc")(function* (
-  input: AnswerInput & { readonly environmentId: EnvironmentId },
-) {
+type RoutedAnswer = AnswerInput & { readonly environmentId: EnvironmentId };
+
+/** Answers here, or on the linked environment holding the card. */
+const sendAnswer = Effect.fn("ForkInbox.sendAnswer")(function* (input: RoutedAnswer) {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const here = yield* environment.getEnvironmentId;
   if (input.environmentId === here) return { item: yield* answerLocal(input) };
@@ -540,6 +567,92 @@ export const answerForRpc = Effect.fn("ForkInbox.answerForRpc")(function* (
     "unreachable",
     `The machine holding this card refused (${response.status}).`,
   );
+});
+
+/** When a card here last changed; null for a linked machine's card. */
+const cardVersion = Effect.fn("ForkInbox.cardVersion")(function* (input: RoutedAnswer) {
+  const here = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
+  if (input.environmentId !== here) return null;
+  const item = yield* (yield* storeOrFail).get(input.id).pipe(Effect.orDie);
+  if (item === null) return yield* refused("not_found", `No Inbox card ${input.id} here.`);
+  if (item.status !== "open")
+    return yield* refused("closed", `This card is already ${item.status}.`);
+  return item.updatedAt;
+});
+
+const holdAnswer = Effect.fn("ForkInbox.holdAnswer")(function* (
+  input: RoutedAnswer,
+  action: ForkInboxHeldAnswer["action"],
+) {
+  const key = heldKey(input.environmentId, input.id);
+  const version = yield* cardVersion(input);
+  const held: Held = {
+    answer: {
+      action,
+      optionId: input.optionId ?? null,
+      comment: input.comment ?? null,
+      heldAt: isoAt(yield* Clock.currentTimeMillis),
+      error: null,
+    },
+    sending: false,
+  };
+  const send = Effect.gen(function* () {
+    // Taken back meanwhile, and perhaps answered anew.
+    if (heldAnswers.get(key) !== held) return;
+    heldAnswers.set(key, { ...held, sending: true });
+    if ((yield* cardVersion(input)) !== version) {
+      return yield* refused("invalid", "The card changed before your answer was sent. Check it.");
+    }
+    yield* sendAnswer(input);
+    heldAnswers.delete(key);
+  }).pipe(
+    Effect.catchCause((cause) => {
+      const error = Cause.findErrorOption(cause);
+      heldAnswers.set(key, {
+        answer: {
+          ...held.answer,
+          error: Option.isSome(error) ? error.value.message : "Sending the answer failed.",
+        },
+        sending: false,
+      });
+      return Effect.logWarning("fork.inbox.held-answer-failed", { id: input.id, cause });
+    }),
+  );
+  const current = heldAnswers.get(key);
+  if (current !== undefined && current.answer.error === null) {
+    return yield* refused("closed", "This card already has an answer waiting to be sent.");
+  }
+  heldAnswers.set(key, held);
+  // Outlives the request: the user may close the app before the answer goes out.
+  yield* send.pipe(Effect.delay(ANSWER_HOLD), Effect.forkDetach);
+});
+
+/** Body of `fork.inbox.answer`: sends an answer, holds it first, or takes a held one back. */
+export const answerForRpc = Effect.fn("ForkInbox.answerForRpc")(function* (
+  input: RoutedAnswer & { readonly hold?: boolean | undefined },
+) {
+  const { hold, ...answer } = input;
+  const key = heldKey(input.environmentId, input.id);
+  const { action } = input;
+  if (action === "undo") {
+    const held = heldAnswers.get(key);
+    if (held === undefined || held.sending || held.answer.error !== null) {
+      return yield* refused("closed", ALREADY_SENT);
+    }
+    heldAnswers.delete(key);
+    return { item: null };
+  }
+  if (hold === true && (action === "answer" || action === "skip" || action === "dismiss")) {
+    yield* holdAnswer(answer, action);
+    return { item: null };
+  }
+  const waiting = heldAnswers.get(key);
+  if (waiting !== undefined && waiting.answer.error === null) {
+    return yield* refused("closed", "This card already has an answer waiting to be sent.");
+  }
+  const sent = yield* sendAnswer(answer);
+  heldAnswers.delete(key);
+  return sent;
 });
 
 /**

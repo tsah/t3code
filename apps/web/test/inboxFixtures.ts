@@ -39,4 +39,5 @@ export const entry = (id: string, overrides: Partial<ForkInboxItem> = {}): ForkI
   environmentLabel: "albatross",
   item: item(id, overrides),
   topic: null,
+  held: null,
 });

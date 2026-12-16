@@ -194,6 +194,7 @@ describe("sortEntries", () => {
     environmentLabel: "albatross",
     item: card({ id, ...overrides }),
     topic: topic === null ? null : { key: topic, label: topic },
+    held: null,
   });
   const hour = (h: number) => `2026-12-08T${String(h).padStart(2, "0")}:00:00.000Z`;
   const order = (entries: ReadonlyArray<ForkInboxEntry>) =>

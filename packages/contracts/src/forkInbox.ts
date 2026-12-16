@@ -312,12 +312,26 @@ export type ForkInboxItem = typeof ForkInboxItem.Type;
 export const ForkInboxTopic = Schema.Struct({ key: Schema.String, label: Schema.String });
 export type ForkInboxTopic = typeof ForkInboxTopic.Type;
 
+/**
+ * The user's answer to an open card while it can still be taken back: their server sends it after
+ * a short wait. `error` is set once sending failed; the card then needs an answer again.
+ */
+export const ForkInboxHeldAnswer = Schema.Struct({
+  action: Schema.Literals(["answer", "skip", "dismiss"]),
+  optionId: Schema.NullOr(Schema.String),
+  comment: Schema.NullOr(Schema.String),
+  heldAt: IsoDateTime,
+  error: Schema.NullOr(Schema.String),
+});
+export type ForkInboxHeldAnswer = typeof ForkInboxHeldAnswer.Type;
+
 /** A card as the user's app lists it: with the environment it lives on. */
 export const ForkInboxEntry = Schema.Struct({
   environmentId: EnvironmentId,
   environmentLabel: Schema.String,
   item: ForkInboxItem,
   topic: Schema.NullOr(ForkInboxTopic).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  held: Schema.NullOr(ForkInboxHeldAnswer).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
 });
 export type ForkInboxEntry = typeof ForkInboxEntry.Type;
 
@@ -401,6 +415,8 @@ export const ForkInboxAnswerAction = Schema.Literals([
   "snooze",
   // Keeps an answered card on record, or takes it off.
   "record",
+  // Takes back a held answer.
+  "undo",
 ]);
 export type ForkInboxAnswerAction = typeof ForkInboxAnswerAction.Type;
 
@@ -419,6 +435,8 @@ export const ForkInboxAnswerInput = Schema.Struct({
   /** For `dismiss`: why, and an optional note. The answering thread is told, batched. */
   dismissReason: Schema.optional(ForkInboxDismissReason),
   dismissNote: Schema.optional(Schema.String),
+  /** For `answer`, `skip` and `dismiss`: wait before sending, so `undo` can take it back. */
+  hold: Schema.optional(Schema.Boolean),
 });
 export type ForkInboxAnswerInput = typeof ForkInboxAnswerInput.Type;
 
@@ -483,7 +501,8 @@ export const WsForkInboxListRpc = Rpc.make(FORK_INBOX_LIST_METHOD, {
 
 export const WsForkInboxAnswerRpc = Rpc.make(FORK_INBOX_ANSWER_METHOD, {
   payload: ForkInboxAnswerInput,
-  success: Schema.Struct({ item: ForkInboxItem }),
+  /** Null for a held answer and its undo, which leave the card as it is. */
+  success: Schema.Struct({ item: Schema.NullOr(ForkInboxItem) }),
   error: Schema.Union([EnvironmentAuthorizationError, ForkInboxRefusedError]),
 });
 
