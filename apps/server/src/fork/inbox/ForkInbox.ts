@@ -3,6 +3,7 @@
  * linked environment's come over the link (`ForkInboxLinkHttp` there). An answer goes to the
  * environment that holds the card, which sends it to the answering thread as the user's message.
  */
+import { readInboxImage } from "./inboxMedia.ts";
 import * as NodeOS from "node:os";
 import * as FileSystem from "effect/FileSystem";
 import {
@@ -13,6 +14,7 @@ import {
   FORK_INBOX_LINK_COMMENT_ROUTE,
   FORK_INBOX_LINK_ANSWER_ROUTE,
   FORK_INBOX_LINK_ITEMS_ROUTE,
+  FORK_INBOX_LINK_IMAGE_ROUTE,
   type ForkInboxAnswerAction,
   type ForkInboxDismissReason,
   type ForkInboxEntry,
@@ -478,6 +480,32 @@ const heldAnswer = (environmentId: EnvironmentId, item: ForkInboxItem) =>
   item.status === "open"
     ? (heldAnswers.get(heldKey(environmentId, item.id))?.answer ?? null)
     : null;
+export const localImage = Effect.fn("ForkInbox.localImage")(
+  function* (input: { id: string; url: string }) {
+    const store = yield* storeOrFail;
+    const item = yield* store.get(input.id);
+    return item ? yield* readInboxImage(item, input.url) : null;
+  },
+  Effect.orElseSucceed(() => null),
+);
+
+export const imageForRpc = Effect.fn("ForkInbox.image")(
+  function* (input: { environmentId: EnvironmentId; id: string; url: string }) {
+    const environment = yield* ServerEnvironment.ServerEnvironment;
+    if ((yield* environment.getDescriptor).environmentId === input.environmentId)
+      return yield* localImage(input);
+    const response = yield* peerRequest(input.environmentId, FORK_INBOX_LINK_IMAGE_ROUTE, {
+      method: "POST",
+      body: { id: input.id, url: input.url },
+    });
+    return response.status === 200 &&
+      typeof response.json === "string" &&
+      /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+=*$/.test(response.json)
+      ? response.json
+      : null;
+  },
+  Effect.orElseSucceed(() => null),
+);
 
 /** This environment's cards and every linked environment's, sorted for review. */
 export const listEntries = Effect.gen(function* () {

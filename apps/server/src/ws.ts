@@ -4969,6 +4969,7 @@ const layerWsRpc = (
           [WS_METHODS.forkThreadLinksList]: (_input) => ForkThreadLinks.listForRpc, // Fork-only
           [WS_METHODS.forkThreadLinksAttach]: (input) => ForkThreadLinks.attachForRpc(input), // Fork-only
           [WS_METHODS.forkThreadLinksDetach]: (input) => ForkThreadLinks.detachForRpc(input), // Fork-only
+          [WS_METHODS.forkInboxImage]: (input) => ForkInboxRpc.image(input), // Fork-only
           [WS_METHODS.forkInboxList]: (_input) => ForkInboxRpc.listForRpc, // Fork-only
           [WS_METHODS.forkInboxAnswer]: (input) => ForkInboxRpc.answer(input), // Fork-only
           [WS_METHODS.forkInboxPushConfig]: (_input) => ForkInboxRpc.pushConfig, // Fork-only

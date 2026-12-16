@@ -36,6 +36,7 @@ import {
 } from "lucide-react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 
+import { InboxImageContext } from "./InboxImage";
 import ChatMarkdown from "../../components/ChatMarkdown";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../../components/WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
@@ -407,7 +408,9 @@ export function CardDetail({
 
       {item.body.trim() !== "" ? (
         <div className="min-w-0 max-w-full text-sm">
-          <ChatMarkdown cwd={undefined} text={item.body} environmentId={entry.environmentId} />
+          <InboxImageContext value={entry}>
+            <ChatMarkdown cwd={undefined} text={item.body} environmentId={entry.environmentId} />
+          </InboxImageContext>
         </div>
       ) : null}
 

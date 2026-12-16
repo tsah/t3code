@@ -211,6 +211,7 @@ import {
 } from "./forkThreadLinks.ts";
 import {
   FORK_INBOX_ANSWER_METHOD,
+  FORK_INBOX_IMAGE_METHOD,
   FORK_INBOX_LIST_METHOD,
   FORK_INBOX_PRESENCE_METHOD,
   FORK_INBOX_PUSH_CONFIG_METHOD,
@@ -218,6 +219,7 @@ import {
   FORK_INBOX_PUSH_SUBSCRIBE_METHOD,
   FORK_INBOX_PUSH_UNSUBSCRIBE_METHOD,
   WsForkInboxAnswerRpc,
+  WsForkInboxImageRpc,
   WsForkInboxListRpc,
   WsForkInboxPresenceRpc,
   WsForkInboxPushConfigRpc,
@@ -835,6 +837,7 @@ export const WS_METHODS = {
   forkThreadLinksList: FORK_THREAD_LINKS_LIST_METHOD, // Fork-only
   forkThreadLinksAttach: FORK_THREAD_LINKS_ATTACH_METHOD, // Fork-only
   forkThreadLinksDetach: FORK_THREAD_LINKS_DETACH_METHOD, // Fork-only
+  forkInboxImage: FORK_INBOX_IMAGE_METHOD, // Fork-only
   forkInboxList: FORK_INBOX_LIST_METHOD, // Fork-only
   forkInboxAnswer: FORK_INBOX_ANSWER_METHOD, // Fork-only
   forkInboxPushConfig: FORK_INBOX_PUSH_CONFIG_METHOD, // Fork-only
@@ -3064,6 +3067,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsForkThreadLinksListRpc, // Fork-only
   WsForkThreadLinksAttachRpc, // Fork-only
   WsForkThreadLinksDetachRpc, // Fork-only
+  WsForkInboxImageRpc, // Fork-only
   WsForkInboxListRpc, // Fork-only
   WsForkInboxAnswerRpc, // Fork-only
   WsForkInboxPushConfigRpc, // Fork-only

@@ -480,6 +480,18 @@ export const FORK_INBOX_LINK_ITEMS_ROUTE = "/api/fork/inbox/link/items";
 export const FORK_INBOX_LINK_COMMENT_ROUTE = "/api/fork/inbox/link/comment";
 export const FORK_INBOX_LINK_ANSWER_ROUTE = "/api/fork/inbox/link/answer";
 
+export const FORK_INBOX_LINK_IMAGE_ROUTE = "/api/fork/inbox/link/image";
+export const FORK_INBOX_IMAGE_METHOD = "fork.inbox.image";
+export const ForkInboxImageRequest = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  url: TrimmedNonEmptyString.check(Schema.isMaxLength(2048)),
+});
+export const WsForkInboxImageRpc = Rpc.make(FORK_INBOX_IMAGE_METHOD, {
+  payload: Schema.Struct({ environmentId: EnvironmentId, ...ForkInboxImageRequest.fields }),
+  success: Schema.NullOr(Schema.String),
+  error: EnvironmentAuthorizationError,
+});
+
 export const FORK_INBOX_LIST_METHOD = "fork.inbox.list";
 export const FORK_INBOX_ANSWER_METHOD = "fork.inbox.answer";
 export const FORK_INBOX_PUSH_CONFIG_METHOD = "fork.inbox.pushConfig";

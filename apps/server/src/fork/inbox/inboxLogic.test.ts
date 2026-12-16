@@ -6,6 +6,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 
+import { inboxImageTarget } from "./inboxMedia.ts";
 import { pushMessage } from "./ForkInboxNotifier.ts";
 import {
   answerMessageText,
@@ -662,4 +663,24 @@ describe("a question the user only commented on", () => {
       ),
     ).toBe(false);
   });
+});
+
+it("limits authenticated Inbox images to the stored card and its GitHub PR repositories", () => {
+  const url = "https://github.com/acme/private/raw/main/screen.png";
+  const link = { label: "PR", url: "https://github.com/Acme/Private/pull/42" };
+  const card = { body: "![proof](" + url + ")", links: [link] };
+  expect(inboxImageTarget(card, url)).toEqual({
+    repository: "acme/private",
+    url: "https://raw.githubusercontent.com/acme/private/main/screen.png",
+  });
+  expect(inboxImageTarget({ ...card, body: "" }, url)).toBeNull();
+  expect(inboxImageTarget({ ...card, links: [] }, url)).toBeNull();
+  for (const other of [
+    url.replace("private", "other"),
+    url.replace("github.com", "github.com.example.com"),
+    url.replace(".png", ".svg"),
+    url + "?token=example",
+  ]) {
+    expect(inboxImageTarget({ ...card, body: "![proof](" + other + ")" }, other)).toBeNull();
+  }
 });

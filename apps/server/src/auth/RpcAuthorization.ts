@@ -70,6 +70,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.projectsMutate]: AuthOrchestrationOperateScope,
   [WS_METHODS.serverProbe]: AuthOrchestrationReadScope,
   [WS_METHODS.forkThreadLinksList]: AuthOrchestrationReadScope, // Fork-only
+  [WS_METHODS.forkInboxImage]: AuthOrchestrationReadScope, // Fork-only
   [WS_METHODS.forkInboxList]: AuthOrchestrationReadScope, // Fork-only
   [WS_METHODS.forkInboxPushConfig]: AuthOrchestrationReadScope, // Fork-only
   [WS_METHODS.forkInboxPresence]: AuthOrchestrationReadScope, // Fork-only

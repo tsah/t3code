@@ -18,6 +18,7 @@ import { DEFAULT_PUSH_SETTINGS } from "./ForkInboxStore.ts";
 import { isValidQuietTime } from "./inboxLogic.ts";
 import { sendPush } from "./webPush.ts";
 
+export { imageForRpc as image } from "./ForkInbox.ts";
 const emptyList = { entries: [], unreachable: [] };
 
 export const listForRpc = listEntries.pipe(

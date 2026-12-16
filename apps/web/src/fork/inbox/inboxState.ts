@@ -48,3 +48,9 @@ export const forkInboxPresence = createEnvironmentRpcCommand(connectionAtomRunti
   label: "environment-data:fork-inbox:presence",
   tag: WS_METHODS.forkInboxPresence,
 });
+
+export const forkInboxImage = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "environment-data:fork-inbox:image",
+  tag: WS_METHODS.forkInboxImage,
+  staleTimeMs: 60_000,
+});

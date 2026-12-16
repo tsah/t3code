@@ -8,6 +8,8 @@ import {
   managedCapabilityDenial,
   FORK_INBOX_LINK_ANSWER_ROUTE,
   FORK_INBOX_LINK_ITEMS_ROUTE,
+  FORK_INBOX_LINK_IMAGE_ROUTE,
+  ForkInboxImageRequest,
   FORK_INBOX_LINK_COMMENT_ROUTE,
   ForkInboxAnswerAction,
   ForkInboxDismissReason,
@@ -21,7 +23,7 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { answerLocal, cardTopics, storeOrFail } from "./ForkInbox.ts";
+import { localImage, answerLocal, cardTopics, storeOrFail } from "./ForkInbox.ts";
 
 const NO_STORE = { "cache-control": "no-store" };
 
@@ -102,8 +104,23 @@ const answerRoute = (
     }),
   );
 
+const decodeImage = Schema.decodeUnknownOption(ForkInboxImageRequest);
 export const layer = Layer.mergeAll(
   itemsRoute,
+  HttpRouter.add(
+    "POST",
+    FORK_INBOX_LINK_IMAGE_ROUTE,
+    Effect.gen(function* () {
+      const admitted = yield* admitLink;
+      if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
+      if (admitted.access === "read-only")
+        return refusal(403, "unavailable", "Full access required.");
+      const body = yield* admitted.request.json.pipe(Effect.orElseSucceed(() => null));
+      const input = decodeImage(body);
+      const image = input._tag === "Some" ? yield* localImage(input.value) : null;
+      return HttpServerResponse.jsonUnsafe(image, { headers: NO_STORE });
+    }),
+  ),
   answerRoute(FORK_INBOX_LINK_ANSWER_ROUTE),
   answerRoute(FORK_INBOX_LINK_COMMENT_ROUTE),
 );

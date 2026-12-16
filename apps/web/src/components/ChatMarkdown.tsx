@@ -75,6 +75,7 @@ import {
 import { mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import { mediaKindFromPath, mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { InlineAudioPreview } from "./files/InlineAudioPreview";
+import { InboxImageContext, InboxImage, isInboxImage } from "../fork/inbox/InboxImage"; // Fork-only
 import { HostImageUrlContext } from "./chat/hostImageUrl";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
@@ -1959,6 +1960,34 @@ const CHAT_MARKDOWN_COMPONENTS = {
         ? null
         : (sourceControlClients.mediaUrl(resolveProtocolRelativeMediaUrl(directUri))?.fetchUrl ??
           null);
+    // Fork-only: the card's server can be reachable only through a peer link.
+    const inboxEntry = use(InboxImageContext);
+    if (
+      inboxEntry &&
+      kind === "image" &&
+      directUri &&
+      hostMediaUrl &&
+      isInboxImage(inboxEntry, hostMediaUrl)
+    ) {
+      return (
+        <InboxImage entry={inboxEntry} url={directUri} alt={altText}>
+          {(src) => (
+            <ChatMarkdownImage
+              src={src}
+              alt={altText}
+              copyMarkdown={copyMarkdown}
+              standalone={standalone}
+              className={className}
+              style={authoredSizeStyle}
+              imageProps={imageProps}
+              actionsSource={{ kind, name: altText || kind, src }}
+              originalUrl={directUri}
+              onImageExpand={imageExpand}
+            />
+          )}
+        </InboxImage>
+      );
+    }
     if (
       sourceControlMedia &&
       cwd !== undefined &&
