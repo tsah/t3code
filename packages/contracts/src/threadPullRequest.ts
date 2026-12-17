@@ -125,6 +125,8 @@ export const ThreadPullRequestWatch = Schema.Struct({
    * watch keep its thread waiting; absent on watches not read since it existed.
    */
   checksPending: Schema.optional(Schema.Boolean),
+  /** When a push cleared the checks answer, until the host catches up. */
+  pushedAt: Schema.optional(IsoDateTime),
   /** How long the watch holds its thread. Absent means until every check finished. */
   until: Schema.optional(Schema.Literal("merged")),
   /**
@@ -132,6 +134,8 @@ export const ThreadPullRequestWatch = Schema.Struct({
    * checks owes one wake for the non-required checks still running then.
    */
   rearmed: Schema.optional(Schema.Boolean),
+  /** Set on an ended watch when Stop cleared it, so the next turn is told once. */
+  stoppedAt: Schema.optional(IsoDateTime),
 });
 export type ThreadPullRequestWatch = typeof ThreadPullRequestWatch.Type;
 
