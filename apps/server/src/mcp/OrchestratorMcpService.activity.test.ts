@@ -28,9 +28,12 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import * as ForkChildBatch from "../fork/ForkChildBatch.ts";
+import * as ForkThreadLinks from "../fork/ForkThreadLinks.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import type * as McpInvocationContext from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
@@ -957,6 +960,69 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         }).pipe(Effect.provide(layer));
       }),
   );
+
+  // Fork-only (tsah/fork)
+  it.effect("an urgent send to the launcher waits while the user is writing there", () => {
+    const launcherId = ThreadId.make("thread-mcp-launcher");
+    const launcher = {
+      ...makeShell({ threadId: launcherId, title: "Launcher" }),
+      latestRunId: activeRunId,
+      latestUserAuthoredMessageAt: DateTime.makeUnsafe(0),
+    };
+    const sends: Array<string> = [];
+    const layer = layerService({
+      getThreadRecords: (threadId) =>
+        Effect.succeed(
+          makeProjection(
+            threadId === launcherId
+              ? launcher
+              : makeShell({ threadId: parentThreadId, title: "Worker" }),
+            { runs: [makeRun({ id: activeRunId, ordinal: 1, status: "running" })] },
+          ),
+        ),
+      getThreadShell: (threadId) => Effect.succeed(threadId === launcherId ? launcher : null),
+      getProjectThreadRecords: () =>
+        Effect.succeed(
+          makeProjection(launcher, {
+            runs: [makeRun({ id: activeRunId, ordinal: 1, status: "running" })],
+          }),
+        ),
+      sendToThread: (input) => {
+        sends.push(input.text);
+        return Effect.succeed(makeSendResult(input, activeRunId));
+      },
+    }).pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(ForkThreadLinks.layer, ForkChildBatch.layer).pipe(
+          Layer.provide(Layer.fresh(SqlitePersistence.layerMemory)),
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const send = (message: string, mode: "auto" | "steer" = "auto") =>
+        service.sendToThread(makeScope(), { threadId: launcherId, message, mode, urgent: true });
+
+      const links = yield* ForkThreadLinks.ForkThreadLinks;
+      yield* links.record({
+        childThreadId: parentThreadId,
+        parentThreadId: launcherId,
+        kind: "launched",
+      });
+      yield* TestClock.adjust("1 minute");
+      expect((yield* send("stop the merge")).delivery).toBe("batched");
+      expect(sends).toEqual([]);
+
+      yield* send("steered in", "steer");
+      expect(sends).toEqual(["steered in"]);
+
+      yield* TestClock.adjust("4 minutes");
+      yield* send("disk is full");
+      expect(sends).toHaveLength(2);
+      expect(sends[1]).toContain("stop the merge");
+      expect(sends[1]).toContain("disk is full");
+    }).pipe(Effect.provide(layer));
+  });
 
   it.effect("readThread and sendToThread reach threads in other projects", () =>
     Effect.gen(function* () {

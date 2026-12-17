@@ -4501,7 +4501,7 @@ const forkBatchToLauncher = Effect.fn("OrchestratorMcpService.forkBatchToLaunche
   target: Pick<OrchestrationV2ThreadProjection, "thread">,
   messageId: MessageId,
 ) {
-  if (sender === undefined || input.urgent === true) return undefined;
+  if (sender === undefined) return undefined;
   if ((input.mode ?? "auto") !== "auto" && input.mode !== "queue") return undefined;
   if (input.freshContext === true || input.outputSchema !== undefined) return undefined;
   const links = yield* Effect.serviceOption(ForkThreadLinks.ForkThreadLinks);
@@ -4526,15 +4526,17 @@ const forkBatchToLauncher = Effect.fn("OrchestratorMcpService.forkBatchToLaunche
     .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
   const run = records.runs[0];
   if (run === undefined) return undefined;
-  yield* batch.value.enqueue({
-    id: messageId,
-    parentThreadId: input.threadId,
-    childThreadId: sender.id,
-    childTitle: sender.title,
-    heading: `Message from ${sender.title} (${sender.id})`,
-    body: input.message,
-    urgent: false,
-  });
+  yield* batch.value
+    .enqueue({
+      id: messageId,
+      parentThreadId: input.threadId,
+      childThreadId: sender.id,
+      childTitle: sender.title,
+      heading: `Message from ${sender.title} (${sender.id})`,
+      body: input.message,
+      urgent: input.urgent === true,
+    })
+    .pipe(Effect.provideService(ThreadManagementService.ThreadManagementService, threads));
   return {
     threadId: input.threadId,
     link: threadLinkFor(scope, input.threadId, target.thread.title),

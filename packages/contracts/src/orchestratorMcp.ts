@@ -653,7 +653,7 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
   urgent: Schema.optional(
     Schema.Boolean.annotate({
       description:
-        "To the thread that launched you: deliver now instead of in the next 5-minute batch. Only when it cannot wait.",
+        "To the thread that launched you: skip the 5-minute batch. Still waits until 5 minutes after the user last wrote there. Only for what cannot wait 5 minutes.",
     }),
   ),
 });

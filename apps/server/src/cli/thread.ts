@@ -1260,7 +1260,9 @@ const threadSendCommand = Command.make("send", {
   ),
   // Fork-only: a launched thread's message to its launcher otherwise joins a 5-minute batch.
   urgent: Flag.Boolean("urgent").pipe(
-    Flag.withDescription("To the thread that launched you: deliver now instead of batched."),
+    Flag.withDescription(
+      "To the thread that launched you: skip the 5-minute batch. Still waits until 5 minutes after the user last wrote there.",
+    ),
     Flag.withDefault(false),
   ),
   ...projectLocationFlags,
@@ -1326,7 +1328,9 @@ const threadSendCommand = Command.make("send", {
                 sent.delivery === "queued"
                   ? "Queued."
                   : sent.delivery === "batched" // Fork-only
-                    ? "Batched: your launcher gets it with the next 5-minute batch."
+                    ? flags.urgent
+                      ? "Urgent: your launcher gets it now, or 5 minutes after the user last wrote there."
+                      : "Batched: your launcher gets it with the next 5-minute batch."
                     : "Sent.",
               );
         }),
