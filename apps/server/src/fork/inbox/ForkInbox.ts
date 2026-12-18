@@ -30,6 +30,7 @@ import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
@@ -509,6 +510,71 @@ export const imageForRpc = Effect.fn("ForkInbox.image")(
   Effect.orElseSucceed(() => null),
 );
 
+type PeerCards =
+  | "unreachable"
+  | {
+      readonly items: ReadonlyArray<ForkInboxItem>;
+      readonly topics: Readonly<Record<string, ForkInboxTopic>>;
+    };
+
+const PEER_FRESH_WAIT_MS = 300;
+
+/**
+ * What each linked machine last answered, so a slow or sleeping one does not hold up the list.
+ * `since` numbers the request it came from: a reply to an older request never replaces it.
+ */
+const lastPeerCards = new Map<
+  EnvironmentId,
+  { readonly since: number; readonly cards: PeerCards }
+>();
+let peerReads = 0;
+
+const readPeerCards = Effect.fn("ForkInbox.readPeerCards")(function* (
+  environmentId: EnvironmentId,
+) {
+  const since = ++peerReads;
+  const cards = yield* peerRequest(environmentId, FORK_INBOX_LINK_ITEMS_ROUTE, {
+    method: "GET",
+  }).pipe(
+    Effect.map((response): PeerCards => {
+      // 404: the peer runs a build without the Inbox (upstream T3 Code); it has no cards.
+      if (response.status === 404) return { items: [], topics: {} };
+      const decoded = response.status === 200 ? decodePeerItems(response.json) : Option.none();
+      return Option.isSome(decoded)
+        ? { items: decoded.value.items, topics: decoded.value.topics ?? {} }
+        : "unreachable";
+    }),
+    Effect.orElseSucceed((): PeerCards => "unreachable"),
+  );
+  const last = lastPeerCards.get(environmentId);
+  if (last !== undefined && last.since > since) return last.cards;
+  lastPeerCards.set(environmentId, { since, cards });
+  return cards;
+});
+
+/** A linked machine's cards: fresh when it answers quickly, else as it last answered. */
+const peerCards = Effect.fn("ForkInbox.peerCards")(function* (environmentId: EnvironmentId) {
+  const last = lastPeerCards.get(environmentId);
+  if (last === undefined) return yield* readPeerCards(environmentId);
+  const reading = yield* Effect.forkDetach(readPeerCards(environmentId));
+  if (last.cards === "unreachable") return last.cards;
+  const fresh = yield* Fiber.join(reading).pipe(Effect.timeoutOption(PEER_FRESH_WAIT_MS));
+  return Option.getOrElse(fresh, () => last.cards);
+});
+
+/** Puts a card a linked machine just changed in its last answer, ahead of reads already under way. */
+const notePeerCard = (environmentId: EnvironmentId, item: ForkInboxItem) => {
+  const last = lastPeerCards.get(environmentId);
+  if (last === undefined || last.cards === "unreachable") return;
+  lastPeerCards.set(environmentId, {
+    since: ++peerReads,
+    cards: {
+      ...last.cards,
+      items: last.cards.items.map((card) => (card.id === item.id ? item : card)),
+    },
+  });
+};
+
 /** This environment's cards and every linked environment's, sorted for review. */
 export const listEntries = Effect.gen(function* () {
   const store = yield* storeOrFail;
@@ -526,31 +592,20 @@ export const listEntries = Effect.gen(function* () {
   const unreachable: Array<string> = [];
   const remote = yield* Effect.forEach(
     yield* peers,
-    (peer) =>
-      peerRequest(peer.environmentId, FORK_INBOX_LINK_ITEMS_ROUTE, { method: "GET" }).pipe(
-        Effect.map((response) => ({ peer, response: Option.some(response) })),
-        Effect.orElseSucceed(() => ({ peer, response: Option.none() })),
-      ),
+    (peer) => Effect.map(peerCards(peer.environmentId), (cards) => ({ peer, cards })),
     { concurrency: "unbounded" },
   );
-  for (const { peer, response } of remote) {
-    if (Option.isNone(response)) {
+  for (const { peer, cards } of remote) {
+    if (cards === "unreachable") {
       unreachable.push(peer.label);
       continue;
     }
-    // 404: the peer runs a build without the Inbox (upstream T3 Code); it has no cards.
-    if (response.value.status === 404) continue;
-    const decoded = response.value.status === 200 ? decodePeerItems(response.value.json) : null;
-    if (decoded === null || decoded._tag === "None") {
-      unreachable.push(peer.label);
-      continue;
-    }
-    for (const item of decoded.value.items) {
+    for (const item of cards.items) {
       entries.push({
         environmentId: peer.environmentId,
         environmentLabel: peer.label,
         item,
-        topic: decoded.value.topics?.[item.id] ?? null,
+        topic: cards.topics[item.id] ?? null,
         held: heldAnswer(peer.environmentId, item),
       });
     }
@@ -589,7 +644,10 @@ const sendAnswer = Effect.fn("ForkInbox.sendAnswer")(function* (input: RoutedAns
   );
   if (response.status === 200) {
     const decoded = decodePeerAnswer(response.json);
-    if (decoded._tag === "Some") return { item: decoded.value.item };
+    if (decoded._tag === "Some") {
+      notePeerCard(input.environmentId, decoded.value.item);
+      return { item: decoded.value.item };
+    }
   }
   const refusal = decodePeerRefusal(response.json);
   if (refusal._tag === "Some") return yield* refused(refusal.value.reason, refusal.value.message);

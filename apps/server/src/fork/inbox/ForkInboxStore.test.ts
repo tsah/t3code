@@ -2,12 +2,16 @@ import { expect, it } from "@effect/vitest";
 import { EnvironmentId, type ForkInboxItem, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as TestClock from "effect/testing/TestClock";
 
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
+import { PeerLinks } from "../../peer/PeerLinks.ts";
 import { PeerMcpClient } from "../../peer/PeerMcpClient.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ForkChildBatch from "../ForkChildBatch.ts";
@@ -20,6 +24,7 @@ import {
   listEntries,
 } from "./ForkInbox.ts";
 import { ForkInboxStore, layer as storeLayer } from "./ForkInboxStore.ts";
+import { cardFromPost } from "./inboxLogic.ts";
 
 const worker = ThreadId.make("thread:worker");
 const puffin = "remote";
@@ -296,6 +301,126 @@ it.effect("a held answer goes out after the wait unless it is undone or the card
   }).pipe(
     Effect.provide(Layer.mergeAll(freshStore(), threadsLayer(sends, { value: false }), here)),
   );
+});
+
+/** A linked machine with one card, answering after `delayMs`; null loses requests on the way. */
+const linkedMachine = (name: string) => {
+  const here = EnvironmentId.make("local");
+  const peerId = EnvironmentId.make(name);
+  const state = { open: true, delayMs: 0 as number | null, delivered: 0 };
+  const card = () => ({
+    ...cardFromPost({
+      id: "peer-card",
+      post: decision,
+      sourceThreadId: worker,
+      answerToThreadId: worker,
+      now: "1970-01-01T00:00:00.000Z",
+    }),
+    status: state.open ? ("open" as const) : ("answered" as const),
+  });
+  const respond = (method: string) => {
+    if (method === "GET") return Response.json({ items: [card()] });
+    if (!state.open) {
+      return Response.json({ reason: "closed", message: "Already answered." }, { status: 409 });
+    }
+    state.open = false;
+    state.delivered += 1;
+    return Response.json({ item: card() });
+  };
+  const layer = Layer.mergeAll(
+    freshStore(),
+    threadsLayer([], { value: false }),
+    Layer.succeed(ServerEnvironment, {
+      getEnvironmentId: Effect.succeed(here),
+      getDescriptor: Effect.succeed({ environmentId: here, label: "puffin" }),
+    } as unknown as ServerEnvironment["Service"]),
+    Layer.succeed(PeerLinks, {
+      names: Effect.succeed([{ environmentId: peerId, label: name }]),
+      resolve: () => Effect.succeed({ url: "http://peer.test", token: "token" }),
+    } as unknown as PeerLinks["Service"]),
+    Layer.succeed(
+      HttpClient.HttpClient,
+      HttpClient.make((request) =>
+        Effect.suspend(() => {
+          if (state.delayMs === null) return Effect.never;
+          const response = HttpClientResponse.fromWeb(request, respond(request.method));
+          return Effect.succeed(response).pipe(Effect.delay(state.delayMs));
+        }),
+      ),
+    ),
+  );
+  // Hangs, and so fails the test, when listing takes as long as the machine does.
+  const listed = Effect.gen(function* () {
+    const reading = yield* Effect.forkChild(listEntries);
+    yield* TestClock.adjust(300);
+    return yield* Fiber.join(reading);
+  });
+  const input = { environmentId: peerId, id: "peer-card" };
+  const answer = { ...input, action: "answer", optionId: "merge", hold: true } as const;
+  return { state, layer, listed, answer, undo: { ...input, action: "undo" } as const };
+};
+
+it.effect("an unreachable machine delays neither a held answer nor its undo", () => {
+  const { state, layer, listed, answer, undo } = linkedMachine("asleep");
+  return Effect.gen(function* () {
+    yield* listed;
+    state.delayMs = null;
+    yield* answerForRpc(answer);
+    expect((yield* listed).entries[0]?.held).toMatchObject({ optionId: "merge", error: null });
+    yield* answerForRpc(undo);
+    expect((yield* listed).entries[0]?.held).toBe(null);
+    yield* TestClock.adjust("6 seconds");
+    expect(yield* listed).toEqual({ entries: [], unreachable: ["asleep"] });
+    state.delayMs = 0;
+    yield* TestClock.adjust(ANSWER_HOLD);
+    yield* listed;
+    expect((yield* listed).entries[0]?.item.status).toBe("open");
+    expect(state.delivered).toBe(0);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("a slow machine's late reply does not reopen a card just answered", () => {
+  const { state, layer, listed, answer } = linkedMachine("slow");
+  return Effect.gen(function* () {
+    yield* listed;
+    yield* answerForRpc(answer);
+    yield* TestClock.adjust("11 seconds");
+    // Reads the open card, and arrives after the answer went out.
+    state.delayMs = 4_000;
+    yield* listed;
+    state.delayMs = 0;
+    yield* TestClock.adjust("1 second");
+    expect(state.delivered).toBe(1);
+    state.delayMs = 4_500;
+    expect((yield* listed).entries[0]?.item.status).toBe("answered");
+    yield* TestClock.adjust("3 seconds");
+    expect((yield* listed).entries[0]?.item.status).toBe("answered");
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("an answer that times out shows as unsent, and a retry delivers it once", () => {
+  const { state, layer, listed, answer } = linkedMachine("flaky");
+  return Effect.gen(function* () {
+    yield* listed;
+    yield* answerForRpc(answer);
+    state.delayMs = null;
+    yield* TestClock.adjust("17 seconds");
+    state.delayMs = 0;
+    const [entry] = (yield* listed).entries;
+    expect(entry?.item.status).toBe("open");
+    expect(entry?.held?.error).toContain("did not answer");
+    expect(state.delivered).toBe(0);
+
+    // Delivered, but the reply is lost: the retry is refused there.
+    yield* answerForRpc(answer);
+    state.delayMs = 60_000;
+    yield* TestClock.adjust("17 seconds");
+    state.delayMs = 0;
+    yield* answerForRpc(answer);
+    yield* TestClock.adjust(ANSWER_HOLD);
+    expect(state.delivered).toBe(1);
+    expect((yield* listed).entries[0]).toMatchObject({ item: { status: "answered" }, held: null });
+  }).pipe(Effect.provide(layer));
 });
 
 it.effect("dismissed decisions tell their thread once, together; an info card tells nobody", () => {

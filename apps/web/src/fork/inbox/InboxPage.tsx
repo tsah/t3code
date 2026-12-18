@@ -1454,9 +1454,11 @@ function InboxPageBody({ localEnvironmentId }: { localEnvironmentId: Environment
               </h1>
             </WorkspaceBreadcrumbItem>
           </WorkspaceBreadcrumb>
-          <span className="text-muted-foreground text-xs">
-            {gt`${{ open: openRows.length }} open`}
-          </span>
+          {list === null ? null : (
+            <span className="text-muted-foreground text-xs">
+              {gt`${{ open: openRows.length }} open`}
+            </span>
+          )}
           <Button
             variant={listOpen ? "secondary" : "ghost-muted"}
             size="sm"
