@@ -593,7 +593,7 @@ const closeAs = (
 
 const prLink = { label: "PR", url: "https://github.com/Acme/App/pull/12/files" };
 
-it.effect("an open card of the same category and subject takes a repost under another key", () =>
+it.effect("an open card of the same category and subject takes a repost without a key", () =>
   Effect.gen(function* () {
     const store = yield* ForkInboxStore;
     const post = (extra: object) =>
@@ -604,9 +604,10 @@ it.effect("an open card of the same category and subject takes a repost under an
       });
     const first = yield* post({ dedupeKey: "a", links: [prLink] });
     expect(first.subjects).toEqual(["pr:acme/app#12"]);
-    const again = yield* post({ dedupeKey: "b", subjects: ["pr:ACME/app#12"] });
+    const again = yield* post({ subjects: ["pr:ACME/app#12"] });
     expect(again.id).toBe(first.id);
     expect(again.history.updates).toBe(1);
+    expect(again.dedupeKey).toBe("a");
     const info = yield* store.post({
       post: { kind: "info", title: "PR 12 merged", links: [prLink] },
       sourceThreadId: worker,
@@ -616,6 +617,38 @@ it.effect("an open card of the same category and subject takes a repost under an
     const plain = yield* post({ dedupeKey: "c" });
     expect(plain.id).not.toBe(first.id);
     expect(plain.subjects).toEqual([]);
+  }).pipe(Effect.provide(freshStore())),
+);
+
+it.effect("cards with different dedupe keys never match by subject", () =>
+  Effect.gen(function* () {
+    const store = yield* ForkInboxStore;
+    const pr = (n: number) => ({ label: `PR ${n}`, url: `https://github.com/o/r/pull/${n}` });
+    // Stacked PRs: each merge card links its own PR and the other one.
+    const post = (key: string, body: string) =>
+      store.post({
+        post: { ...decision, dedupeKey: key, body, links: [pr(1), pr(2)] },
+        sourceThreadId: worker,
+        answerToThreadId: worker,
+      });
+    const first = yield* post("merged-o/r-1", "Merge PR 1, below PR 2");
+    const second = yield* post("merged-o/r-2", "Merge PR 2, on top of PR 1");
+    expect(second.id).not.toBe(first.id);
+    const again = yield* post("merged-o/r-1", "PR 1 rebased");
+    expect(again.id).toBe(first.id);
+    const open = (yield* store.list).filter((item) => item.status === "open");
+    expect(open.map((item) => [item.id, item.body])).toEqual(
+      expect.arrayContaining([
+        [first.id, "PR 1 rebased"],
+        [second.id, "Merge PR 2, on top of PR 1"],
+      ]),
+    );
+    expect(open).toHaveLength(2);
+
+    yield* closeAs(store, second.id, "user", "1970-01-01T00:00:00.000Z");
+    const third = yield* post("merged-o/r-3", "Merge PR 3");
+    expect(third.status).toBe("open");
+    expect([first.id, second.id]).not.toContain(third.id);
   }).pipe(Effect.provide(freshStore())),
 );
 
@@ -631,7 +664,7 @@ it.effect("a card the user closed blocks its subject for 7 days, unless the vers
     // Tests run on a test clock that starts at the epoch.
     const first = yield* post({ dedupeKey: "a", subjectVersion: "abc" });
     yield* closeAs(store, first.id, "user", "1970-01-01T00:00:00.000Z");
-    const blocked = yield* post({ dedupeKey: "b" });
+    const blocked = yield* post({});
     expect(blocked.id).toBe(first.id);
     expect(blocked.status).toBe("dismissed");
     expect((yield* post({ subjectVersion: "abc" })).id).toBe(first.id);

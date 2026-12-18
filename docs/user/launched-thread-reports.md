@@ -23,6 +23,7 @@ Reports, and the messages a launched thread sends its parent with `t3_thread_sen
 - A thread that waits on you or whose turn failed skips the window, but still waits for you. Its message carries along anything already waiting.
 - Each report keeps its own first line, a link to the thread it came from and the time it happened, in the order they happened. A batch survives a server restart.
 - To skip the window, a launched thread passes `urgent: true` to `t3_thread_send`, or `--urgent` to `t3 thread send`. The message still waits until 5 minutes after your last message in the parent thread. Other modes (`steer`, `restart`) and sends that ask for a structured result are never batched and reach the parent at once.
+- A thread attached by hand (`t3_thread_attach`) sends its parent every `t3_thread_send` this urgent way: no window, but it still waits for you.
 - Inbox cards you dismissed travel the same way; see [Dismissing](./inbox.md#dismissing).
 - Your own messages and scheduled-task prompts are never batched.
 

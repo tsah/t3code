@@ -402,6 +402,8 @@ export const ForkInboxUpdateInput = Schema.Struct({
   blocking: Schema.optional(ForkInboxBlocking),
   /** Added to the card's subjects. */
   subjects: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  /** Taken off the card's subjects, so it stops matching posts about them. */
+  removeSubjects: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   subjectVersion: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   expiresAt: Schema.optional(Schema.NullOr(IsoDateTime)),
 });

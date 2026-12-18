@@ -4493,6 +4493,7 @@ export const layer: Layer.Layer<
 > = Layer.effect(OrchestratorMcpService, make);
 
 // Fork-only (tsah/fork): a launched thread's plain message to its launcher joins the next batch.
+// An attached thread's message to its parent goes as urgent: no window, but the user hold.
 const forkBatchToLauncher = Effect.fn("OrchestratorMcpService.forkBatchToLauncher")(function* (
   threads: ThreadManagementService.ThreadManagementService["Service"],
   scope: McpInvocationScope,
@@ -4512,7 +4513,7 @@ const forkBatchToLauncher = Effect.fn("OrchestratorMcpService.forkBatchToLaunche
     .pipe(Effect.orElseSucceed(() => new Map()))).get(sender.id);
   if (
     launcher === undefined ||
-    launcher.kind !== "launched" ||
+    (launcher.kind !== "launched" && launcher.kind !== "attached") ||
     launcher.threadId !== input.threadId
   ) {
     return undefined;
@@ -4534,7 +4535,7 @@ const forkBatchToLauncher = Effect.fn("OrchestratorMcpService.forkBatchToLaunche
       childTitle: sender.title,
       heading: `Message from ${sender.title} (${sender.id})`,
       body: input.message,
-      urgent: input.urgent === true,
+      urgent: input.urgent === true || launcher.kind === "attached",
     })
     .pipe(Effect.provideService(ThreadManagementService.ThreadManagementService, threads));
   return {

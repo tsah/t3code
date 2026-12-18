@@ -127,13 +127,15 @@ Agents name their cards' `dedupeKey` in different ways, so the server also decid
 - `ticket:<KEY-123>` for each Linear issue link (`https://linear.app/<team>/issue/TWE-123/...`) and each ticket key in `area` or `task`.
 - Any you add with `--subject <s>` (repeatable; `subjects` over MCP). `pr:` and `ticket:` subjects and PR or Linear URLs are written the same way as above.
 
-The card shows them in `subjects`. A card with none matches only by `dedupeKey`.
+The card shows them in `subjects`. A card with none matches only by `dedupeKey`. To take subjects off an open card, use `t3 inbox update <id> --remove-subject <s>` (repeatable; `removeSubjects` on `t3_inbox_update`). A removed subject does not come back from links or tickets the card already had.
 
 When a card is posted:
 
 1. An open card with the same `dedupeKey` is updated, as always.
-2. Else, an open card of the same category that shares a subject is updated instead (same id back, `history.updates` +1), even under another key.
+2. Else, an open card of the same category that shares a subject is updated instead (same id back, `history.updates` +1).
 3. Else, if **you** closed a card of the same category on a shared subject (answered, skipped or dismissed it) less than 7 days ago, the post is **suppressed**: nothing is stored and nothing notifies. Cards closed by their poster, by expiry, by settling a thread or by a newer card never block.
+
+Steps 2 and 3 skip a card whose `dedupeKey` differs from the post's: two cards with their own keys never merge or block each other by subject, such as merge cards for two stacked PRs that link each other. They apply when either side has no key.
 
 A comment without an option leaves the question open, so it does not block for 7 days:
 

@@ -635,6 +635,10 @@ const updateCommand = Command.make("update", {
     Flag.withDescription("Seconds from now until it expires."),
     Flag.optional,
   ),
+  removeSubject: Flag.String("remove-subject").pipe(
+    Flag.withDescription("Take a subject off the card, such as pr:owner/repo#12. Repeat for more."),
+    Flag.atLeast(0),
+  ),
   json: jsonFlag,
 }).pipe(
   Command.withDescription("Change an open card, such as a login card's new code."),
@@ -676,6 +680,7 @@ const updateCommand = Command.make("update", {
             ...(login === undefined ? {} : { login }),
             ...(flags.clearLogin ? { login: null } : {}),
             ...(options === undefined ? {} : { options }),
+            ...(flags.removeSubject.length === 0 ? {} : { removeSubjects: flags.removeSubject }),
             ...(Option.isNone(flags.expiresIn)
               ? {}
               : { expiresAt: expiryFrom(flags.expiresIn, nowMs) }),

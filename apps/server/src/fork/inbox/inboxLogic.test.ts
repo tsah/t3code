@@ -115,6 +115,21 @@ describe("applyUpdate", () => {
     expect(next.recommendation).toBeNull();
     expect(next.title).toBe("Merge PR 42?");
   });
+
+  it("removes subjects, which later updates do not bring back from the card's links", () => {
+    const links = [{ label: "PR", url: "https://github.com/o/r/pull/1" }];
+    const linked = applyUpdate(card(), { id: "ibx_1", links, subjects: ["ticket:abc-1"] }, at);
+    expect(linked.subjects).toEqual(["pr:o/r#1", "ticket:ABC-1"]);
+    const removed = applyUpdate(
+      linked,
+      { id: "ibx_1", removeSubjects: ["https://github.com/O/R/pull/1"] },
+      at,
+    );
+    expect(removed.subjects).toEqual(["ticket:ABC-1"]);
+    expect(applyUpdate(removed, { id: "ibx_1", body: "Rebased." }, at).subjects).toEqual([
+      "ticket:ABC-1",
+    ]);
+  });
 });
 
 describe("isExpired", () => {

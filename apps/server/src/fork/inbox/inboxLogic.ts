@@ -254,9 +254,13 @@ export const cardSubjects = (input: {
   ]),
 ];
 
-/** Two cards of one category that share a subject. Cards without subjects match nothing. */
+/**
+ * Two cards of one category that share a subject. Cards without subjects match nothing, and
+ * two cards with different dedupe keys never match: each key names its own card.
+ */
 export const sameSubject = (a: ForkInboxItem, b: ForkInboxItem): boolean =>
   forkInboxCategoryOf(a) === forkInboxCategoryOf(b) &&
+  (a.dedupeKey === null || b.dedupeKey === null || a.dedupeKey === b.dedupeKey) &&
   a.subjects.some((subject) => b.subjects.includes(subject));
 
 /**
@@ -466,6 +470,7 @@ export const applyUpdate = (
           : null,
   });
   const links = update.links ?? item.links;
+  const removed = new Set((update.removeSubjects ?? []).map(normalizeSubject));
   const holdsUp =
     update.holdsUp?.filter((what) => what.trim() !== "") ??
     (update.blocking === "nothing" ? [] : item.holdsUp);
@@ -485,19 +490,20 @@ export const applyUpdate = (
     options,
     recommendation,
     links,
-    // Subjects only grow, so a card keeps matching what it matched before.
+    // Subjects stay until removeSubjects names them. Only changed fields add new ones, so a
+    // removed subject does not come back from a link or ticket the card still has.
     subjects: [
       ...new Set([
         ...item.subjects,
         ...cardSubjects({
-          aboutThreadIds: item.aboutThreadIds,
-          links,
-          area: shaped.area,
-          task: shaped.task,
+          aboutThreadIds: [],
+          links: update.links ?? [],
+          area: shaped.area === item.area ? null : shaped.area,
+          task: shaped.task === item.task ? null : shaped.task,
           explicit: update.subjects ?? [],
         }),
       ]),
-    ],
+    ].filter((subject) => !removed.has(subject)),
     subjectVersion:
       update.subjectVersion === undefined ? item.subjectVersion : update.subjectVersion,
     login: update.login === undefined ? item.login : update.login,

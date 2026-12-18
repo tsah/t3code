@@ -1024,6 +1024,65 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
     }).pipe(Effect.provide(layer));
   });
 
+  // Fork-only (tsah/fork)
+  it.effect("an attached thread's send to its parent waits while the user is writing there", () => {
+    const ownerId = ThreadId.make("thread-mcp-attached-owner");
+    const owner = {
+      ...makeShell({ threadId: ownerId, title: "Owner" }),
+      latestRunId: activeRunId,
+      latestUserAuthoredMessageAt: DateTime.makeUnsafe(0),
+    };
+    const sends: Array<string> = [];
+    const layer = layerService({
+      getThreadRecords: (threadId) =>
+        Effect.succeed(
+          makeProjection(
+            threadId === ownerId ? owner : makeShell({ threadId: parentThreadId, title: "Helper" }),
+            { runs: [makeRun({ id: activeRunId, ordinal: 1, status: "running" })] },
+          ),
+        ),
+      getThreadShell: (threadId) => Effect.succeed(threadId === ownerId ? owner : null),
+      getProjectThreadRecords: () =>
+        Effect.succeed(
+          makeProjection(owner, {
+            runs: [makeRun({ id: activeRunId, ordinal: 1, status: "running" })],
+          }),
+        ),
+      sendToThread: (input) => {
+        sends.push(input.text);
+        return Effect.succeed(makeSendResult(input, activeRunId));
+      },
+    }).pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(ForkThreadLinks.layer, ForkChildBatch.layer).pipe(
+          Layer.provide(Layer.fresh(SqlitePersistence.layerMemory)),
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      // The layer's TestClock is shared with earlier tests, so the user writes at "now".
+      owner.latestUserAuthoredMessageAt = yield* DateTime.now;
+      const links = yield* ForkThreadLinks.ForkThreadLinks;
+      yield* links.record({
+        childThreadId: parentThreadId,
+        parentThreadId: ownerId,
+        kind: "attached",
+      });
+      yield* TestClock.adjust("98 seconds");
+      const send = (message: string) =>
+        service.sendToThread(makeScope(), { threadId: ownerId, message });
+      expect((yield* send("review is done")).delivery).toBe("batched");
+      expect(sends).toEqual([]);
+
+      yield* TestClock.adjust("202 seconds");
+      yield* send("tests pass");
+      expect(sends).toHaveLength(1);
+      expect(sends[0]).toContain("review is done");
+      expect(sends[0]).toContain("tests pass");
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("readThread and sendToThread reach threads in other projects", () =>
     Effect.gen(function* () {
       let parentShell: OrchestrationV2ThreadShell | null = null;
